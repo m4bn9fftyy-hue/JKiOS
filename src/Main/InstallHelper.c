@@ -1239,8 +1239,8 @@ int InstallHelper_AttemptInstall()
                  "Copy your %s installation into the %s app's Documents folder "
                  "(via Finder file sharing or the Files app), then relaunch.\n\nExpected: %s",
                  Main_bMotsCompat ? "JKMOTS" : "JKDF2",
-                 iosApp_IsMots() ? "OpenMoTS" : "OpenJKDF2", dataDir); // Added: the app's own name
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, iosApp_IsMots() ? "OpenMoTS Install Helper" : "OpenJKDF2 Install Helper", msgbuf, NULL);
+                 "JKiOS", dataDir); // Added: the app's own name
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "JKiOS Install Helper", msgbuf, NULL);
     }
     return 0;
 #else
@@ -1297,8 +1297,8 @@ int InstallHelper_AttemptInstall()
 void InstallHelper_CheckRequiredAssets(int doInstall)
 {
 #ifdef TARGET_IOS
-    const char* msg = iosApp_IsMots() ? "OpenMoTS is missing the following required assets:\n" // Added: the app's own name
-                                      : "OpenJKDF2 is missing the following required assets:\n";
+    const char* msg = iosApp_IsMots() ? "JKiOS (Mysteries of the Sith) is missing the following required assets:\n" // Added: the app's own name
+                                      : "JKiOS (Dark Forces II) is missing the following required assets:\n";
 #else
     const char* msg = "OpenJKDF2 is missing the following required assets:\n";
 #endif

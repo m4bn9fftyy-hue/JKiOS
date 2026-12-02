@@ -84,6 +84,17 @@ static jkGuiMenu jkGuiMods_menu = {jkGuiMods_aElements, -1, 0xFFFF, 0xFFFF, 0xF,
 
 static int jkGuiMods_bInitted;
 
+// Added: JKiOS picks the game at launch (Platform/iOS/iosApp.h), so on iOS the
+// list never offers to switch between Jedi Knight and Mysteries of the Sith.
+static int jkGuiMods_bIosCanSwitchToMots(void)
+{
+#ifdef TARGET_IOS
+    return 0;
+#else
+    return 1;
+#endif
+}
+
 #if defined(MACOS)
 int jkGuiMods_OpenURL(const char* url)
 {
@@ -310,7 +321,7 @@ void jkGuiMods_PopulateEntries(Darray *pListDisplayed, jkGuiElement *element)
     stdFnames_MakePath(tmpKeyPath, 256, tmpCwd, "resource/jk_.cd");
     int keyval = jkRes_ReadKeyFromFile(tmpKeyPath);
 
-    if (!Main_bMotsCompat)
+    if (!Main_bMotsCompat && jkGuiMods_bIosCanSwitchToMots()) // Added: JKiOS
     {
         if (!(!openjkdf2_bOrigWasDF2 && openjkdf2_bOrigWasRunningFromExistingInstall) && (keyval == 0 || !JKRES_IS_MOTS_MAGIC(keyval))) {
             jkGuiMods_AddEntry(pListDisplayed, JKGUIMODS_TYPE_RESTART, "OPENJKDF2_RESTART_MOTS", "Install Mysteries of the Sith");
@@ -319,7 +330,7 @@ void jkGuiMods_PopulateEntries(Darray *pListDisplayed, jkGuiElement *element)
             jkGuiMods_AddEntry(pListDisplayed, JKGUIMODS_TYPE_RESTART, "OPENJKDF2_RESTART_MOTS", "Launch Mysteries of the Sith");
         }
     }
-    else if (Main_bMotsCompat && Main_path[0])
+    else if (Main_bMotsCompat && Main_path[0] && jkGuiMods_bIosCanSwitchToMots()) // Added: JKiOS
     {
         jkGuiMods_AddEntry(pListDisplayed, JKGUIMODS_TYPE_RESTART, "OPENJKDF2_RESTART_MOTS", "Return to Mysteries of the Sith");
     }
@@ -331,7 +342,8 @@ void jkGuiMods_PopulateEntries(Darray *pListDisplayed, jkGuiElement *element)
     // mode back on.
     int bCanSwitchToDF2 = 1;
 #ifdef TARGET_IOS
-    bCanSwitchToDF2 = !iosApp_IsMots();
+    // JKiOS: the game is picked at launch; switching means closing the app.
+    bCanSwitchToDF2 = 0;
 #endif
 
     if (Main_bMotsCompat && bCanSwitchToDF2) // Added: bCanSwitchToDF2

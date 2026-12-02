@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>OpenJKDF2</string>
+	<string>JKiOS</string>
 	<key>CFBundleDisplayName</key>
-	<string>OpenJKDF2</string>
+	<string>JKiOS</string>
 	<key>CFBundleExecutable</key>
 	<string>@BIN_NAME@</string>
 	<key>CFBundleIdentifier</key>

@@ -392,6 +392,8 @@ int main(int argc, char** argv)
     // app (this binary in a second bundle, see Platform/iOS/iosApp.h) gets
     // the -motsCompat a desktop shortcut would pass, before anything below
     // reads argv, so it starts exactly as -motsCompat does everywhere else.
+    // JKiOS: the game picker first; it decides which game this launch plays.
+    iosApp_ChooseGame();
     if (iosApp_IsMots()) {
         char** iosArgv = (char**)malloc((argc + 2) * sizeof(char*));
         if (iosArgv) {
