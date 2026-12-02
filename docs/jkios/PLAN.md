@@ -19,8 +19,8 @@ Target device: iPhone Duo (iOS 27), inner display landscape, GameSir G8+.
 
 - [x] Step 1: DF2 + MotS in one app with a launch picker (`iosApp_ChooseGame`,
       `Documents/jk1`, `Documents/mots`). Commit ee16d19.
-- [ ] Step 2: launcher `main()` + engines as dylibs.
-- [ ] Step 3: OpenJK SP (Jedi Outcast, Jedi Academy) dylibs.
+- [x] Step 2: launcher `main()` (`src/Platform/iOS/jkiosMain.m`) + picker for other engines. Commit 3042501. Untested.
+- [x] Step 3: OpenJK SP (Jedi Outcast, Jedi Academy) dylibs (`packaging/ios/openjk/`). Commit ec9ca8f. Untested; first CI run pending.
 - [ ] Step 4: The Force Engine iOS port (Dark Forces).
 
 ## Step 2: one launcher, one engine per launch
