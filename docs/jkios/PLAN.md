@@ -19,46 +19,37 @@ Target device: iPhone Duo (iOS 27), inner display landscape, GameSir G8+.
 
 - [x] Step 1: DF2 + MotS in one app with a launch picker (`iosApp_ChooseGame`,
       `Documents/jk1`, `Documents/mots`). Commit ee16d19.
-- [x] Step 2: launcher `main()` (`src/Platform/iOS/jkiosMain.m`) + picker for other engines. Commit 3042501. Untested.
+- [x] Step 2: the picker runs other engines in-process (`src/Platform/iOS/iosApp.m`). Untested.
 - [x] Step 3: OpenJK SP (Jedi Outcast, Jedi Academy) dylibs (`packaging/ios/openjk/`). Commit ec9ca8f. Untested; first CI run pending.
 - [ ] Step 4: The Force Engine iOS port (Dark Forces).
 
-## Step 2: one launcher, one engine per launch
+## Step 2: one picker, every engine in the same process
 
-An iOS app has one executable, and `UIApplicationMain` runs once per process.
-Each engine brings its own SDL, whose UIKit classes (`SDLUIKitDelegate`, ...)
-share names across SDL2 and SDL3. So:
+The picker runs at the start of OpenJKDF2's main (UIKit already running,
+started by OpenJKDF2's SDL3, which has not initialised anything else yet).
+Dark Forces II / MotS go on as before. For another engine's game it
+`dlopen`s `Frameworks/<engine>.dylib` and calls `jkios_engine_run(argc, argv)`,
+which runs that engine's main in this process (SDL2: `SDL_SetMainReady` +
+`SDL_main`; SDL2 finds the app's window scene through the UIScene patch). No
+restart. Switching games later means closing the app (engines don't shut
+down cleanly).
 
-- The app's executable owns `main()` (OpenJKDF2 built with `SDL_MAIN_NOIMPL`, so
-  `SDL_main.h` emits no `main`). `main()` reads `JKiOSEngine` from
-  NSUserDefaults (`df2`, the default; `openjk-jo`; `openjk-ja`; later `tfe`).
-  - `df2`: `SDL_RunApp(argc, argv, SDL_main, NULL)`, exactly as today.
-  - otherwise: `dlopen("@executable_path/Frameworks/<engine>.dylib")`,
-    `dlsym("jkios_engine_main")`, call it with argv. That function runs the
-    engine's own SDL app loop (SDL2: `SDL_UIKitRunApp`).
-- No two SDLs ever run in one process, but the executable still contains
-  SDL3's Objective-C classes, which register at load. SDL2's classes inside the
-  OpenJK dylibs must therefore be renamed at build time (prefix `SDL2_`, by a
-  script over SDL2's `src/video/uikit` and `src/joystick/apple` before
-  building), or the runtime picks either copy.
-- The picker (one list of all games) is shown by whichever engine starts. If
-  the player picks a game of another engine, it saves `JKiOSEngine` +
-  `JKiOSLastGame` and says "Close JKiOS and open it again to start <game>".
-  Picking a game of the running engine starts it straight away.
-- Shared keys (NSUserDefaults, also readable from C via CFPreferences):
-  `JKiOSEngine`, `JKiOSLastGame` (0 DF2, 1 MotS, 2 JO, 3 JA, 4 DF).
+SDL2's Objective-C classes are renamed (`JKSDL2_...`) at build time, since
+SDL3's classes of the same names are already in the process. Known gap: SDL2
+gets no app lifecycle callbacks (the app delegate is SDL3's), so going to the
+background may not pause Outcast/Academy cleanly.
+
+Keys (NSUserDefaults): `JKiOSLastGame` (0 DF2, 1 MotS, 2 JO, 3 JA, 4 DF).
 
 ## Step 3: OpenJK
 
 - Build from yoshisuga/OpenJK `claude/ios-ipa-release` in CI (pinned commit),
   with JKiOS patches kept in `packaging/ios/openjk/*.patch`:
-  - engine target as a SHARED library on iOS, exporting `jkios_engine_main`
-    (wraps the engine's SDL main), instead of `openjo_sp.arm64` /
-    `openjk_sp.arm64` executables;
+  - engine target as a SHARED library on iOS, exporting `jkios_engine_run`,
+    instead of `openjo_sp.arm64` / `openjk_sp.arm64` executables;
   - data folders: `+set fs_basepath <Documents>/jo` (Jedi Outcast) and
     `<Documents>/ja` (Jedi Academy), so the two games' `base` folders don't
     mix (each game's GameData/base pk3s go in `jo/base` or `ja/base`);
-  - the shared picker.
 - Bundle: `Frameworks/openjo_sp.dylib`, `Frameworks/openjk_sp.dylib`, and the
   renderer and game dylibs next to them (`rdjosp-vanilla_arm64.dylib`,
   `jospgamearm64.dylib`, `rdsp-vanilla_arm64.dylib`, `jagamearm64.dylib`);

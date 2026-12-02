@@ -1,5 +1,5 @@
 diff --git a/code/CMakeLists.txt b/code/CMakeLists.txt
-index 6d56969..8071d55 100644
+index 6d56969..fce98ed 100644
 --- a/code/CMakeLists.txt
 +++ b/code/CMakeLists.txt
 @@ -104,7 +104,7 @@ if(BuildSPEngine OR BuildJK2SPEngine)
@@ -11,19 +11,18 @@ index 6d56969..8071d55 100644
  			# iOS spike: SDL's main() starts UIKit, then calls ours (SDL_main)
  			set(SDL2_LIBRARIES SDL2::SDL2main ${SDL2_LIBRARIES})
  		endif()
-@@ -157,6 +157,11 @@ if(BuildSPEngine OR BuildJK2SPEngine)
+@@ -157,6 +157,10 @@ if(BuildSPEngine OR BuildJK2SPEngine)
  			"${SharedDir}/ios/ios_bridge.h"
  			"${SharedDir}/ios/ios_touch.m")
  		set(SPEngineLibraries ${SPEngineLibraries} "-framework UIKit" "-framework QuartzCore" "-framework CoreMotion")
 +		if(JKIOS_ENGINE_DYLIB)
 +			# JKiOS: this engine is a dylib in the JKiOS app, started by its main()
 +			set(SPEngineFiles ${SPEngineFiles} "${SharedDir}/ios/jkios_engine.cpp")
-+			set(SPEngineLibraries ${SPEngineLibraries} "-framework CoreFoundation")
 +		endif()
  	endif()
  
  
-@@ -411,7 +416,9 @@ if(BuildSPEngine OR BuildJK2SPEngine)
+@@ -411,7 +415,9 @@ if(BuildSPEngine OR BuildJK2SPEngine)
  				endif()
  			endif()
  		else(WIN32)
@@ -34,7 +33,7 @@ index 6d56969..8071d55 100644
  				set_source_files_properties(${SPDirName}/macosx/OpenJK.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
  				set(SPEngineFiles ${SPEngineFiles} ${SPDirName}/macosx/OpenJK.icns)
  				set_source_files_properties(${SPDirName}/macosx/English.lproj/InfoPlist.strings PROPERTIES MACOSX_PACKAGE_LOCATION Resources/English.lproj)
-@@ -439,6 +446,8 @@ if(BuildSPEngine OR BuildJK2SPEngine)
+@@ -439,6 +445,8 @@ if(BuildSPEngine OR BuildJK2SPEngine)
  			install(TARGETS ${ProjectName}
  				RUNTIME
  				DESTINATION ${InstallDir}
@@ -43,7 +42,7 @@ index 6d56969..8071d55 100644
  				COMPONENT ${Component})
  			if(SPEngineExtraInstallFiles)
  				install(FILES ${SPEngineExtraInstallFiles}
-@@ -448,6 +457,14 @@ if(BuildSPEngine OR BuildJK2SPEngine)
+@@ -448,6 +456,14 @@ if(BuildSPEngine OR BuildJK2SPEngine)
  		endif(MakeApplicationBundles)
  
  		set_target_properties(${ProjectName} PROPERTIES COMPILE_DEFINITIONS "${SPEngineDefines}")
@@ -78,155 +77,30 @@ index 7350e90..5363349 100755
  "$OJK/ios/package-${IOS_PACKAGE:-$SLICE}.sh" "$GAME"
 diff --git a/shared/ios/jkios_engine.cpp b/shared/ios/jkios_engine.cpp
 new file mode 100644
-index 0000000..1b14262
+index 0000000..5d569d6
 --- /dev/null
 +++ b/shared/ios/jkios_engine.cpp
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,23 @@
 +// JKiOS: this engine as a dylib in the JKiOS app (Jedi Outcast or Jedi
-+// Academy). The app's own main() (OpenJKDF2's Platform/iOS/jkiosMain.m) loads
-+// it when JKiOSEngine names it and calls jkios_engine_main, which starts
-+// UIKit through this engine's own SDL2, then OpenJK's main (sys_main.cpp, which
-+// SDL_main.h renames SDL_main).
-+//
-+// Before the game starts, the JKiOS game picker: the same list as OpenJKDF2's.
-+// A game of this engine starts straight away; any other game is saved for the
-+// next launch (JKiOSEngine, JKiOSLastGame) and the player reopens the app.
++// Academy). JKiOS's game picker (OpenJKDF2's Platform/iOS/iosApp.m) loads it
++// and calls jkios_engine_run, which runs OpenJK's main (sys_main.cpp, which
++// SDL_main.h renames SDL_main) in the same process, no restart.
 +// See docs/jkios/PLAN.md in the JKiOS repository.
 +
 +#if defined(JKIOS_DATA_SUBDIR)
 +
 +#include <SDL.h>
-+#include <CoreFoundation/CoreFoundation.h>
-+#include <stdlib.h>
-+#include <stdio.h>
-+#include <string.h>
-+
-+// JKiOSLastGame values, shared with OpenJKDF2's iosApp.m
-+enum {
-+	JKIOS_GAME_DF2 = 0,
-+	JKIOS_GAME_MOTS = 1,
-+	JKIOS_GAME_JO = 2,
-+	JKIOS_GAME_JA = 3,
-+};
-+
-+#ifdef JKIOS_GAME_JO
-+static const int jkios_thisGame = JKIOS_GAME_JO;
-+#else
-+static const int jkios_thisGame = JKIOS_GAME_JA;
-+#endif
-+
-+static void jkios_SetPref(const char *key, CFPropertyListRef value)
-+{
-+	CFStringRef cfKey = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
-+	CFPreferencesSetAppValue(cfKey, value, kCFPreferencesCurrentApplication);
-+	CFRelease(cfKey);
-+}
-+
-+static void jkios_SaveChoice(const char *engine, int game)
-+{
-+	CFStringRef cfEngine = CFStringCreateWithCString(NULL, engine, kCFStringEncodingUTF8);
-+	CFNumberRef cfGame = CFNumberCreate(NULL, kCFNumberIntType, &game);
-+	jkios_SetPref("JKiOSEngine", cfEngine);
-+	jkios_SetPref("JKiOSLastGame", cfGame);
-+	CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
-+	CFRelease(cfEngine);
-+	CFRelease(cfGame);
-+}
-+
-+static bool jkios_HasEngine(const char *engine)
-+{
-+	bool found = false;
-+	CFBundleRef bundle = CFBundleGetMainBundle();
-+	CFURLRef frameworks = bundle ? CFBundleCopyPrivateFrameworksURL(bundle) : NULL;
-+	if (frameworks) {
-+		char dir[1024];
-+		if (CFURLGetFileSystemRepresentation(frameworks, true, (UInt8 *)dir, sizeof(dir))) {
-+			char path[1200];
-+			snprintf(path, sizeof(path), "%s/%s.dylib", dir, engine);
-+			FILE *f = fopen(path, "rb");
-+			if (f) {
-+				found = true;
-+				fclose(f);
-+			}
-+		}
-+		CFRelease(frameworks);
-+	}
-+	return found;
-+}
-+
-+// The picker. Returns only when this engine's game was picked.
-+static void jkios_ChooseGame(void)
-+{
-+	static const struct {
-+		int game;
-+		const char *label;
-+		const char *engine; // its dylib in Frameworks; "df2" = the app itself
-+	} games[] = {
-+		{ JKIOS_GAME_DF2, "Dark Forces II: Jedi Knight", "df2" },
-+		{ JKIOS_GAME_MOTS, "Mysteries of the Sith", "df2" },
-+		{ JKIOS_GAME_JO, "Jedi Outcast", "openjo_sp" },
-+		{ JKIOS_GAME_JA, "Jedi Academy", "openjk_sp" },
-+	};
-+
-+	SDL_MessageBoxButtonData buttons[SDL_arraysize(games)];
-+	int numButtons = 0;
-+	for (size_t i = 0; i < SDL_arraysize(games); i++) {
-+		if (games[i].game != jkios_thisGame && strcmp(games[i].engine, "df2") != 0
-+			&& !jkios_HasEngine(games[i].engine)) {
-+			continue;
-+		}
-+		buttons[numButtons].flags = games[i].game == jkios_thisGame ? SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT : 0;
-+		buttons[numButtons].buttonid = games[i].game;
-+		buttons[numButtons].text = games[i].label;
-+		numButtons++;
-+	}
-+
-+	SDL_MessageBoxData data = {};
-+	data.flags = SDL_MESSAGEBOX_INFORMATION;
-+	data.title = "JKiOS";
-+	data.message =
-+		"Choose a game.\n\n"
-+		"Each game keeps its own files and saves in Files > JKiOS "
-+		"(jk1 for Dark Forces II, mots for Mysteries of the Sith, "
-+		"jo for Jedi Outcast, ja for Jedi Academy). "
-+		"Close the app to switch games.";
-+	data.numbuttons = numButtons;
-+	data.buttons = buttons;
-+
-+	int picked = -1;
-+	if (SDL_ShowMessageBox(&data, &picked) != 0 || picked < 0) {
-+		picked = jkios_thisGame;
-+	}
-+
-+	for (size_t i = 0; i < SDL_arraysize(games); i++) {
-+		if (games[i].game != picked) {
-+			continue;
-+		}
-+		jkios_SaveChoice(games[i].engine, picked);
-+		if (picked == jkios_thisGame) {
-+			return;
-+		}
-+		char msg[256];
-+		snprintf(msg, sizeof(msg),
-+			"%s starts the next time JKiOS opens.\n\n"
-+			"Close JKiOS (swipe it away in the app switcher) and open it again.",
-+			games[i].label);
-+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "JKiOS", msg, NULL);
-+		exit(0);
-+	}
-+}
-+
 +extern "C" int SDL_main(int argc, char *argv[]); // sys_main.cpp's main
 +
-+static int jkios_SDLMain(int argc, char *argv[])
++// Called by JKiOS's game picker, inside the app that is already running
++// (UIKit started by OpenJKDF2's SDL3, which has not initialised anything
++// else yet). SDL2 isn't asked to start UIKit again: it's told main is ready
++// and runs OpenJK's main straight away. It finds the app's window scene
++// itself (SDL_UIKitWaitForWindowScene, sdl2-uiscene.patch).
++extern "C" __attribute__((visibility("default"))) int jkios_engine_run(int argc, char *argv[])
 +{
-+	jkios_ChooseGame();
++	SDL_SetMainReady();
 +	return SDL_main(argc, argv);
-+}
-+
-+extern "C" __attribute__((visibility("default"))) int jkios_engine_main(int argc, char *argv[])
-+{
-+	return SDL_UIKitRunApp(argc, argv, jkios_SDLMain);
 +}
 +
 +#endif // JKIOS_DATA_SUBDIR

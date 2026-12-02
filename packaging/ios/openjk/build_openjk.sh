@@ -7,10 +7,10 @@
 #
 # The OpenJK iOS port is yoshisuga/OpenJK (branch claude/ios-ipa-release),
 # pinned to OPENJK_COMMIT, with JKiOS's changes (openjk-jkios.patch):
-#   - each engine a dylib exporting jkios_engine_main (JKIOS_ENGINE_DYLIB),
-#     which the app's main() (src/Platform/iOS/jkiosMain.m) loads;
+#   - each engine a dylib exporting jkios_engine_run (JKIOS_ENGINE_DYLIB),
+#     which JKiOS's game picker (src/Platform/iOS/iosApp.m) loads and runs;
 #   - each game's data in its own folder: Documents/jo, Documents/ja;
-#   - the JKiOS game picker.
+#   - (the picker itself is JKiOS's, in the app).
 # SDL2 gets OpenJK's UIScene patch, a message box fix for it
 # (sdl2-messagebox-scene.patch), and its Objective-C classes renamed
 # (rename_sdl2_objc.sh) so they don't clash with SDL3's in the app.
@@ -88,8 +88,8 @@ for f in "$APP/Frameworks/openjo_sp.dylib" "$APP/Frameworks/openjk_sp.dylib" \
     codesign --force --sign "$IDENTITY" --timestamp=none "$f"
     # The engine must export the entry point the app's main() looks for
     case "$f" in
-        */Frameworks/*) nm -gU "$f" | grep -q '_jkios_engine_main$' \
-                            || { echo "build_openjk.sh: $f has no jkios_engine_main" >&2; exit 1; } ;;
+        */Frameworks/*) nm -gU "$f" | grep -q '_jkios_engine_run$' \
+                            || { echo "build_openjk.sh: $f has no jkios_engine_run" >&2; exit 1; } ;;
     esac
 done
 echo "Added Jedi Outcast and Jedi Academy to $APP"

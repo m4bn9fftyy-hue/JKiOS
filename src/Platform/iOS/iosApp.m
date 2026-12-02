@@ -5,6 +5,8 @@
 
 #import <Foundation/Foundation.h>
 #include <stdlib.h>
+#include <dlfcn.h>
+#include <string.h>
 
 // No engine headers here: types.h typedefs BOOL as int, which collides with
 // Objective-C's BOOL. SDL's own header is fine (it uses bool).
@@ -55,7 +57,7 @@ int iosApp_ChosenGame(void)
 }
 
 // Another engine's game (docs/jkios/PLAN.md): its dylib in Frameworks, the
-// value for JKiOSEngine, and its JKiOSLastGame number.
+// game's label, and its JKiOSLastGame number.
 typedef struct {
     const char* label;
     NSString* engine;
@@ -74,6 +76,29 @@ static int iosApp_HasEngine(NSString* engine)
     return [[NSFileManager defaultManager] fileExistsAtPath:path] ? 1 : 0;
 }
 
+typedef int (*iosApp_EngineRun)(int argc, char* argv[]);
+
+// Loads another engine's dylib from Frameworks and runs its game. Returns
+// only if the engine can't be loaded (after saying so) or the game ends.
+static int iosApp_RunEngine(NSString* engine, const char* label)
+{
+    NSString* path = [[[NSBundle mainBundle] privateFrameworksPath]
+                      stringByAppendingPathComponent:[engine stringByAppendingString:@".dylib"]];
+    void* handle = dlopen([path fileSystemRepresentation], RTLD_NOW | RTLD_LOCAL);
+    iosApp_EngineRun run = handle ? (iosApp_EngineRun)dlsym(handle, "jkios_engine_run") : NULL;
+    if (!run) {
+        char msg[512];
+        SDL_snprintf(msg, sizeof(msg), "%s couldn't start: %s", label, handle ? "no jkios_engine_run" : dlerror());
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "JKiOS", msg, NULL);
+        return 1;
+    }
+    // The engine finds its renderer and game library next to the app's
+    // executable, from argv[0]
+    NSString* exe = [[NSBundle mainBundle] executablePath];
+    char* argv[2] = { strdup([exe fileSystemRepresentation]), NULL };
+    return run(1, argv);
+}
+
 void iosApp_ChooseGame(void)
 {
     // A bundle that names its game (the old separate OpenMoTS app) starts it
@@ -85,8 +110,8 @@ void iosApp_ChooseGame(void)
     int lastGame = IOSAPP_GAME_DF2;
     @autoreleasepool {
         NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:kIosAppLastGameKey];
-        if (saved == IOSAPP_GAME_MOTS) {
-            lastGame = IOSAPP_GAME_MOTS;
+        if (saved >= IOSAPP_GAME_MOTS && saved <= 3) {
+            lastGame = (int)saved;
         }
     }
 
@@ -103,7 +128,8 @@ void iosApp_ChooseGame(void)
     for (size_t i = 0; i < SDL_arraysize(iosApp_aOtherGames); i++) {
         if (iosApp_HasEngine(iosApp_aOtherGames[i].engine)) {
             buttons[numButtons++] = (SDL_MessageBoxButtonData){
-                0, iosApp_aOtherGames[i].game, iosApp_aOtherGames[i].label };
+                lastGame == iosApp_aOtherGames[i].game ? SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT : 0,
+                iosApp_aOtherGames[i].game, iosApp_aOtherGames[i].label };
         }
     }
 
@@ -127,22 +153,15 @@ void iosApp_ChooseGame(void)
         buttonId = lastGame;
     }
 
-    // A game of another engine: remember it, and start it on the next launch.
+    // A game of another engine: run that engine here, in this process. Its
+    // dylib's jkios_engine_run never returns while the game runs; this
+    // engine (OpenJKDF2) hasn't started anything yet, so nothing is shared.
     for (size_t i = 0; i < SDL_arraysize(iosApp_aOtherGames); i++) {
         if (buttonId == iosApp_aOtherGames[i].game) {
             @autoreleasepool {
-                NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
-                [defaults setObject:iosApp_aOtherGames[i].engine forKey:@"JKiOSEngine"];
-                [defaults setInteger:iosApp_aOtherGames[i].game forKey:kIosAppLastGameKey];
-                [defaults synchronize];
+                [[NSUserDefaults standardUserDefaults] setInteger:iosApp_aOtherGames[i].game forKey:kIosAppLastGameKey];
             }
-            char msg[256];
-            SDL_snprintf(msg, sizeof(msg),
-                         "%s starts the next time JKiOS opens.\n\n"
-                         "Close JKiOS (swipe it away in the app switcher) and open it again.",
-                         iosApp_aOtherGames[i].label);
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "JKiOS", msg, NULL);
-            exit(0);
+            exit(iosApp_RunEngine(iosApp_aOtherGames[i].engine, iosApp_aOtherGames[i].label));
         }
     }
 
@@ -151,7 +170,6 @@ void iosApp_ChooseGame(void)
     @autoreleasepool {
         NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
         [defaults setInteger:iosApp_chosenGame forKey:kIosAppLastGameKey];
-        [defaults setObject:@"df2" forKey:@"JKiOSEngine"];
     }
 }
 
