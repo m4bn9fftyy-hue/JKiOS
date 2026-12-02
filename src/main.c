@@ -2,6 +2,12 @@
 #include <stdio.h>
 
 #if (defined(WIN32) || defined(TARGET_IOS)) && defined(SDL2_RENDER)
+#ifdef TARGET_IOS
+// Added: JKiOS owns the app's real main() (Platform/iOS/jkiosMain.m), which
+// starts this engine through SDL_RunApp or another game's engine instead.
+// This file's main() becomes SDL_main as usual.
+#define SDL_MAIN_NOIMPL
+#endif
 #include <SDL_main.h>
 #endif
 
