@@ -96,7 +96,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel # Apple Silicon runners were unavailable (Dec 2); Intel builds the same arm64 app
     timeout-minutes: 330
 
     steps:
