@@ -20,6 +20,7 @@
 # engines load from there. Each is signed ad hoc; the app itself is signed
 # again afterwards by the caller.
 set -e
+echo "JKiOS: building Jedi Outcast and Jedi Academy (OpenJK) into $2"
 
 WS=${1:?usage: build_openjk.sh <workspace dir> <JKiOS .app>}
 APP=${2:?usage: build_openjk.sh <workspace dir> <JKiOS .app>}
