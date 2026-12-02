@@ -69,6 +69,9 @@ static const iosApp_OtherGame iosApp_aOtherGames[] = {
     { "Jedi Academy", @"openjk_sp", 3 },
 };
 
+// The Force Engine, listed before the others (release order)
+static const iosApp_OtherGame iosApp_darkForces = { "Dark Forces", @"tfe", 4 };
+
 static int iosApp_HasEngine(NSString* engine)
 {
     NSString* path = [[[NSBundle mainBundle] privateFrameworksPath]
@@ -110,15 +113,21 @@ void iosApp_ChooseGame(void)
     int lastGame = IOSAPP_GAME_DF2;
     @autoreleasepool {
         NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:kIosAppLastGameKey];
-        if (saved >= IOSAPP_GAME_MOTS && saved <= 3) {
+        if (saved >= IOSAPP_GAME_MOTS && saved <= 4) {
             lastGame = (int)saved;
         }
     }
 
     // In release order. Each game has its own folder for its files and
     // saves (Files > On My iPhone > JKiOS); close the app to switch games.
-    SDL_MessageBoxButtonData buttons[2 + SDL_arraysize(iosApp_aOtherGames)];
+    SDL_MessageBoxButtonData buttons[3 + SDL_arraysize(iosApp_aOtherGames)];
     int numButtons = 0;
+    // Dark Forces (1995) first, when its engine is in the app
+    if (iosApp_HasEngine(iosApp_darkForces.engine)) {
+        buttons[numButtons++] = (SDL_MessageBoxButtonData){
+            lastGame == iosApp_darkForces.game ? SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT : 0,
+            iosApp_darkForces.game, iosApp_darkForces.label };
+    }
     buttons[numButtons++] = (SDL_MessageBoxButtonData){
         lastGame == IOSAPP_GAME_DF2 ? SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT : 0,
         IOSAPP_GAME_DF2, "Dark Forces II: Jedi Knight" };
@@ -140,7 +149,7 @@ void iosApp_ChooseGame(void)
         "Choose a game.\n\n"
         "Each game keeps its own files and saves in Files > JKiOS "
         "(jk1 for Dark Forces II, mots for Mysteries of the Sith, "
-        "jo for Jedi Outcast, ja for Jedi Academy). "
+        "jo for Jedi Outcast, ja for Jedi Academy, df for Dark Forces). "
         "Close the app to switch games.",
         numButtons,
         buttons,
@@ -151,6 +160,13 @@ void iosApp_ChooseGame(void)
     if (!SDL_ShowMessageBox(&data, &buttonId) || buttonId < 0) {
         // No picker (or it was dismissed): the game played last.
         buttonId = lastGame;
+    }
+
+    if (buttonId == iosApp_darkForces.game) {
+        @autoreleasepool {
+            [[NSUserDefaults standardUserDefaults] setInteger:iosApp_darkForces.game forKey:kIosAppLastGameKey];
+        }
+        exit(iosApp_RunEngine(iosApp_darkForces.engine, iosApp_darkForces.label));
     }
 
     // A game of another engine: run that engine here, in this process. Its

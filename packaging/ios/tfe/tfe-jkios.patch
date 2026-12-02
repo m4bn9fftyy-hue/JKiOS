@@ -1,0 +1,241 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 335e29b..ff94d82 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -57,7 +57,12 @@ option(ENABLE_OGV_CUTSCENES "Enable OGV (Ogg Theora) video cutscene support" OFF
+ option(ENABLE_ADJUSTABLEHUD_MOD "Install the build‑in 'AdjustableHud mod' with TFE" ON)
+ 
+ if(ENABLE_TFE)
+-	add_executable(tfe)
++	if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++		# JKiOS: TFE as a dylib inside the JKiOS app, run by its game picker
++		add_library(tfe SHARED)
++	else()
++		add_executable(tfe)
++	endif()
+ 
+ 	if(APPLE)
+ 		# cant have executable have the same name as the cmake working dir
+@@ -66,7 +71,19 @@ if(ENABLE_TFE)
+ 		set_target_properties(tfe PROPERTIES OUTPUT_NAME "theforceengine")
+ 	endif()
+ 
+-	if(UNIX)
++	if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++		# JKiOS: static SDL2 and SDL2_image from CMAKE_PREFIX_PATH, the
++		# device's OpenGL ES 3.0 (Apple's, through SDL2's EAGL context)
++		find_package(SDL2 REQUIRED CONFIG)
++		find_package(SDL2_image REQUIRED CONFIG)
++		target_include_directories(tfe PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
++		target_link_libraries(tfe PRIVATE SDL2::SDL2-static SDL2_image::SDL2_image-static
++			"-framework OpenGLES" "-framework UIKit" "-framework Foundation")
++		target_compile_definitions(tfe PRIVATE TFE_IOS IMGUI_IMPL_OPENGL_ES3 GLES_SILENCE_DEPRECATION)
++		target_sources(tfe PRIVATE "${CMAKE_SOURCE_DIR}/TheForceEngine/jkios_engine.cpp")
++		include(CreateGitVersionH.cmake)
++		create_git_version_h()
++	elseif(UNIX)
+ 		set(THREADS_PREFER_PTHREAD_FLAG ON)
+ 		find_package(Threads REQUIRED)
+ 		find_package(PkgConfig REQUIRED)
+diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/openGL_Caps.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/openGL_Caps.cpp
+index 1fbcc55..fa1e324 100644
+--- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/openGL_Caps.cpp
++++ b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/openGL_Caps.cpp
+@@ -40,6 +40,15 @@ namespace OpenGL_Caps
+ 		glGetIntegerv(GL_MINOR_VERSION, &gl_min);
+ 
+ 		bool isMacOS = (strcmp(SDL_GetPlatform(), "Mac OS X") == 0);
++#ifdef TFE_IOS
++		// JKiOS: OpenGL ES 3.0 has everything but texture buffers, which only
++		// the GPU renderer needs; the software renderer is forced on iOS.
++		m_supportFlags = CAP_PBO | CAP_VBO | CAP_FBO | CAP_UBO | CAP_NON_POW_2 | CAP_TEXTURE_ARRAY;
++		m_textureBufferMaxSize = 0;
++		m_maxAnisotropy = 0.0f;
++		m_deviceTier = DEV_TIER_2;
++		return;
++#endif
+ 
+ 		if (isMacOS && gl_maj >= 4) {
+ 			m_supportFlags = CAP_PBO | CAP_VBO | CAP_FBO | CAP_UBO | CAP_NON_POW_2 | CAP_TEXTURE_ARRAY;
+diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
+index 0f7689f..fef03d6 100644
+--- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
++++ b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
+@@ -16,6 +16,7 @@
+ #include "screenCapture.h"
+ #include <SDL.h>
+ #include "gl.h"
++
+ #include <stdio.h>
+ #include <assert.h>
+ #include <algorithm>
+@@ -180,6 +181,35 @@ namespace TFE_RenderBackend
+ 		return (SDL_GetWindowFlags(s_window) & SDL_WINDOW_MINIMIZED) != 0;
+ 	}
+ 
++#ifdef TFE_IOS
++	// JKiOS: OpenGL ES 3.0 lacks some desktop GL calls TFE makes (glad leaves
++	// them null). Stand-ins: the ES versions, or nothing where ES has none.
++	static PFNGLCLEARDEPTHFPROC s_iosClearDepthf = nullptr;
++	static PFNGLDEPTHRANGEFPROC s_iosDepthRangef = nullptr;
++	static void GLAD_API_PTR ios_glClearDepth(GLdouble d) { if (s_iosClearDepthf) { s_iosClearDepthf((GLfloat)d); } }
++	static void GLAD_API_PTR ios_glDepthRange(GLdouble n, GLdouble f) { if (s_iosDepthRangef) { s_iosDepthRangef((GLfloat)n, (GLfloat)f); } }
++	static void GLAD_API_PTR ios_glPolygonMode(GLenum, GLenum) {}
++	static void GLAD_API_PTR ios_glGetTexImage(GLenum, GLint, GLenum, GLenum, void*) {}
++	// (TFE's render targets are 2D textures)
++	static void GLAD_API_PTR ios_glFramebufferTexture(GLenum target, GLenum attachment, GLuint texture, GLint level)
++	{
++		glad_glFramebufferTexture2D(target, attachment, GL_TEXTURE_2D, texture, level);
++	}
++	static void iosFixupGL()
++	{
++		s_iosClearDepthf = (PFNGLCLEARDEPTHFPROC)SDL_GL_GetProcAddress("glClearDepthf");
++		s_iosDepthRangef = (PFNGLDEPTHRANGEFPROC)SDL_GL_GetProcAddress("glDepthRangef");
++		if (!glad_glClearDepth)   { glad_glClearDepth = ios_glClearDepth; }
++		if (!glad_glDepthRange)   { glad_glDepthRange = ios_glDepthRange; }
++		if (!glad_glPolygonMode)  { glad_glPolygonMode = ios_glPolygonMode; }
++		if (!glad_glGetTexImage)  { glad_glGetTexImage = ios_glGetTexImage; }
++		if (!glad_glFramebufferTexture) { glad_glFramebufferTexture = ios_glFramebufferTexture; }
++		// ES 3.0 functions glad only loads for desktop GL 4.x
++		if (!glad_glClearDepthf)  { glad_glClearDepthf = s_iosClearDepthf; }
++		if (!glad_glDepthRangef)  { glad_glDepthRangef = s_iosDepthRangef; }
++	}
++#endif
++
+ 	SDL_Window* createWindow(const WindowState& state)
+ 	{
+ 		u32 windowFlags = SDL_WINDOW_OPENGL;
+@@ -210,6 +240,13 @@ namespace TFE_RenderBackend
+ 
+ 		SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, true);
+ 
++#ifdef TFE_IOS
++		// JKiOS: the iPhone has OpenGL ES 3.0, full screen only
++		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
++		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
++		windowFlags |= SDL_WINDOW_FULLSCREEN | SDL_WINDOW_ALLOW_HIGHDPI;
++#endif
+ 		if (s_isMacOS) {
+ 			// macOS specific OpenGL context setup
+ 			SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+@@ -244,6 +281,9 @@ namespace TFE_RenderBackend
+ 			return nullptr;
+ 		}
+ 
++#ifdef TFE_IOS
++		iosFixupGL();
++#endif
+ 		OpenGL_Caps::queryCapabilities();
+ 		printGLInfo();
+ 		int tier = OpenGL_Caps::getDeviceTier();
+diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp
+index bbe7ed8..c72ea11 100644
+--- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp
++++ b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp
+@@ -37,7 +37,13 @@ bool Shader::create(const char* vertexShaderGLSL, const char* fragmentShaderGLSL
+ 	m_shaderVersion = version;
+ 
+ 	const GLchar* version_string;
++#ifdef TFE_IOS
++	// JKiOS: GLSL ES 3.00 on the iPhone
++	version_string = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler2DArray;\nprecision highp usampler2D;\nprecision highp isampler2D;\n";
++	if (false) {
++#else
+ 	if (strcmp(SDL_GetPlatform(), "Mac OS X") == 0) {
++#endif
+ 		// Force GLSL version 410 for macOS
+ 		version_string = "#version 410\n";
+ 	} else {
+diff --git a/TheForceEngine/TFE_Settings/settings.cpp b/TheForceEngine/TFE_Settings/settings.cpp
+index a0b5a27..c8d7eba 100644
+--- a/TheForceEngine/TFE_Settings/settings.cpp
++++ b/TheForceEngine/TFE_Settings/settings.cpp
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ #include "settings.h"
+ #include "gameSourceData.h"
+ #include <TFE_FileSystem/filestream.h>
+@@ -173,6 +174,19 @@ namespace TFE_Settings
+ 			const size_t sourcePathLen = strlen(s_gameSettings.header[gameId].sourcePath);
+ 			bool pathValid = sourcePathLen && validatePath(s_gameSettings.header[gameId].sourcePath, c_validationFile[gameId]);
+ 
++#ifdef TFE_IOS
++			// JKiOS: the game's files are in Files > JKiOS > df
++			if (!pathValid && gameId == Game_Dark_Forces && getenv("JKIOS_DF_DATA"))
++			{
++				char iosPath[TFE_MAX_PATH];
++				snprintf(iosPath, TFE_MAX_PATH, "%s", getenv("JKIOS_DF_DATA"));
++				if (validatePath(iosPath, c_validationFile[gameId]))
++				{
++					strcpy(s_gameSettings.header[gameId].sourcePath, iosPath);
++					pathValid = true;
++				}
++			}
++#endif
+ 			// First check locally, and then check the registry.
+ 			if (!pathValid && gameId == Game_Dark_Forces)	// Only Dark Forces for now.
+ 			{
+@@ -899,6 +913,9 @@ namespace TFE_Settings
+ 		else if (strcasecmp("renderer", key) == 0)
+ 		{
+ 			s_graphicsSettings.rendererIndex = parseInt(value);
++#ifdef TFE_IOS
++			s_graphicsSettings.rendererIndex = 0; // JKiOS: RENDERER_SOFTWARE; the GPU renderer needs texture buffers
++#endif
+ 		}
+ 		else if (strcasecmp("colorMode", key) == 0)
+ 		{
+diff --git a/TheForceEngine/TFE_Ui/ui.cpp b/TheForceEngine/TFE_Ui/ui.cpp
+index b1095aa..1cc5a4d 100644
+--- a/TheForceEngine/TFE_Ui/ui.cpp
++++ b/TheForceEngine/TFE_Ui/ui.cpp
+@@ -17,7 +17,11 @@ static bool s_guiFrameActive;
+ 
+ bool init(void* window, void* context, s32 uiScale)
+ {
++#ifdef TFE_IOS
++	glsl_version = "#version 300 es"; // JKiOS: OpenGL ES 3.0
++#else
+ 	glsl_version = strcmp(SDL_GetPlatform(), "Mac OS X") == 0 ? "#version 410" : "#version 130";
++#endif
+ 	
+ 	s_uiScale = uiScale;
+ 
+diff --git a/TheForceEngine/jkios_engine.cpp b/TheForceEngine/jkios_engine.cpp
+new file mode 100644
+index 0000000..4a86ed1
+--- /dev/null
++++ b/TheForceEngine/jkios_engine.cpp
+@@ -0,0 +1,31 @@
++// JKiOS: The Force Engine (Dark Forces) as a dylib in the JKiOS app.
++// JKiOS's game picker (OpenJKDF2's src/Platform/iOS/iosApp.m) loads it and
++// calls jkios_engine_run, which runs TFE's main (main.cpp, renamed SDL_main
++// by SDL_main.h) in the same process.
++//
++// Data: Files > JKiOS > df holds the game (DARK.GOB and the other files of a
++// Dark Forces or Dark Forces Remaster install); TFE's own settings, saves and
++// logs go in df/tfe (TFE_DATA_HOME). TFE's support files (Shaders, Fonts,
++// UI_Images, ...) are in the app bundle, next to its executable.
++#ifdef TFE_IOS
++
++#include <SDL.h>
++#include <stdlib.h>
++#include <stdio.h>
++
++extern "C" int SDL_main(int argc, char* argv[]); // main.cpp's main
++
++extern "C" __attribute__((visibility("default"))) int jkios_engine_run(int argc, char* argv[])
++{
++	const char* home = getenv("HOME");
++	static char dataDir[1024], tfeDir[1024];
++	snprintf(dataDir, sizeof(dataDir), "%s/Documents/df/", home ? home : ".");
++	snprintf(tfeDir, sizeof(tfeDir), "%s/Documents/df/tfe", home ? home : ".");
++	setenv("JKIOS_DF_DATA", dataDir, 1);
++	setenv("TFE_DATA_HOME", tfeDir, 1);
++
++	SDL_SetMainReady();
++	return SDL_main(argc, argv);
++}
++
++#endif // TFE_IOS

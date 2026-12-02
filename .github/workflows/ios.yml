@@ -253,6 +253,16 @@ jobs:
           codesign --verify --deep OpenJKDF2-iOS.app
           ls -la OpenJKDF2-iOS.app OpenJKDF2-iOS.app/Frameworks
 
+      # JKiOS: Dark Forces (The Force Engine), new and experimental: if it
+      # doesn't build yet, the app still ships with the other four games
+      - name: Build Dark Forces (The Force Engine)
+        continue-on-error: true
+        run: |
+          set -e
+          sh packaging/ios/tfe/build_tfe.sh "$RUNNER_TEMP/openjk-ws" OpenJKDF2-iOS.app
+          codesign --force --sign - --timestamp=none OpenJKDF2-iOS.app
+          codesign --verify --deep OpenJKDF2-iOS.app
+
       - name: Package unsigned IPA
         run: |
           set -e
