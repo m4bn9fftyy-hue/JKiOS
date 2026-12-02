@@ -58,12 +58,12 @@ if git -C SDL2 apply --check "$HERE/sdl2-messagebox-scene.patch" 2>/dev/null; th
 fi
 sh "$HERE/rename_sdl2_objc.sh" SDL2
 
-# The two engines
+# The two engines. Each game's products are copied out as soon as it's
+# built: OpenJK's ios/build.sh starts other games' build folders over when it
+# doesn't recognise them (its fresh()), so the Jedi Academy run can remove
+# the Jedi Outcast folder.
 export IOS_PACKAGE=none
 export OPENJK_EXTRA_CMAKE_ARGS="-DJKIOS_ENGINE_DYLIB=ON -DMakeApplicationBundles=OFF"
-sh OpenJK/ios/build.sh device jo
-sh OpenJK/ios/build.sh device ja
-
 B=$WS/build/device
 find_one() {
     F=$(find "$1" -name "$2" -type f | head -1)
@@ -73,14 +73,23 @@ find_one() {
     fi
     echo "$F"
 }
+STAGE=$WS/build/jkios-openjk
+rm -rf "$STAGE"
+mkdir -p "$STAGE/Frameworks"
+
+sh OpenJK/ios/build.sh device jo
+cp "$(find_one "$B/openjk" 'libopenjo_sp*.dylib')" "$STAGE/Frameworks/openjo_sp.dylib"
+cp "$(find_one "$B/openjk" 'rdjosp-vanilla_arm64.dylib')" "$STAGE/"
+cp "$(find_one "$B/openjk" 'jospgamearm64.dylib')" "$STAGE/"
+
+sh OpenJK/ios/build.sh device ja
+cp "$(find_one "$B/openjk-ja" 'libopenjk_sp*.dylib')" "$STAGE/Frameworks/openjk_sp.dylib"
+cp "$(find_one "$B/openjk-ja" 'rdsp-vanilla_arm64.dylib')" "$STAGE/"
+cp "$(find_one "$B/openjk-ja" 'jagamearm64.dylib')" "$STAGE/"
 
 mkdir -p "$APP/Frameworks"
-cp "$(find_one "$B/openjk" 'libopenjo_sp*.dylib')" "$APP/Frameworks/openjo_sp.dylib"
-cp "$(find_one "$B/openjk-ja" 'libopenjk_sp*.dylib')" "$APP/Frameworks/openjk_sp.dylib"
-cp "$(find_one "$B/openjk" 'rdjosp-vanilla_arm64.dylib')" "$APP/"
-cp "$(find_one "$B/openjk" 'jospgamearm64.dylib')" "$APP/"
-cp "$(find_one "$B/openjk-ja" 'rdsp-vanilla_arm64.dylib')" "$APP/"
-cp "$(find_one "$B/openjk-ja" 'jagamearm64.dylib')" "$APP/"
+cp "$STAGE"/Frameworks/*.dylib "$APP/Frameworks/"
+cp "$STAGE"/*.dylib "$APP/"
 
 for f in "$APP/Frameworks/openjo_sp.dylib" "$APP/Frameworks/openjk_sp.dylib" \
          "$APP/rdjosp-vanilla_arm64.dylib" "$APP/jospgamearm64.dylib" \
