@@ -85,6 +85,22 @@ No iOS port exists. Assessed from luciusDXL/TheForceEngine de95062 (2026-11-28):
 - Picker: add "Dark Forces" (JKiOSLastGame 4, engine `tfe`) once the dylib
   builds.
 
+## Step 5: Star Wars–themed launcher (Hunter's request)
+
+Replaces the SDL message box picker with a full-screen UIKit launcher in
+`iosApp.m` (shown at the same moment, before any engine starts):
+- starfield background; the five games in release order;
+- moving the selection: a blaster bolt streaks to the new entry, with a short
+  zap;
+- selecting: a lightsaber ignites across the entry, with a hum;
+- then a jump to lightspeed (stars stretch to streaks, white flash) into the
+  game;
+- G8+ (GCController d-pad/stick + A) and touch; landscape, Duo inner display.
+All effects original (drawn with Core Animation, sounds synthesized at run
+time): no Star Wars audio, music, logos or film footage.
+Order: build it if the first Dark Forces attempt fails to compile, alongside
+that fix.
+
 ## Testing
 
 No Mac: every build is CI (macos-15). Hunter tests on the Duo. Push only when a
