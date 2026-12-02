@@ -21,7 +21,7 @@ Target device: iPhone Duo (iOS 27), inner display landscape, GameSir G8+.
       `Documents/jk1`, `Documents/mots`). Commit ee16d19.
 - [x] Step 2: the picker runs other engines in-process (`src/Platform/iOS/iosApp.m`). Untested.
 - [x] Step 3: OpenJK SP (Jedi Outcast, Jedi Academy) dylibs (`packaging/ios/openjk/`). Commit ec9ca8f. Untested; first CI run pending.
-- [ ] Step 4: The Force Engine iOS port (Dark Forces).
+- [ ] Step 4: The Force Engine iOS port (Dark Forces): assessed, software renderer first.
 
 ## Step 2: one picker, every engine in the same process
 
@@ -57,12 +57,33 @@ Keys (NSUserDefaults): `JKiOSLastGame` (0 DF2, 1 MotS, 2 JO, 3 JA, 4 DF).
 - Info.plist: JKiOS's must also cover SDL2's needs (UIScene manifest without
   multiple scenes, file sharing; already compatible).
 
-## Step 4: The Force Engine
+## Step 4: The Force Engine (Dark Forces)
 
-No iOS port exists. Needs: an iOS CMake target, SDL2 (renamed classes as in
-Step 3, or SDL3), its GL 3.3 renderer moved to GLES 3.0 (ANGLE is already in
-the app), touch overlay (reuse JKiOS's), data in `Documents/df` (Remaster or
-original DOS files; Hunter owns the Remaster on GOG).
+No iOS port exists. Assessed from luciusDXL/TheForceEngine de95062 (2026-11-28):
+
+- Build: CMake; needs SDL2 + SDL2_image (pkg-config on Linux/macOS), RtMidi
+  optional (`ENABLE_SYSMIDI=OFF`), editor off by default. C++17.
+- Graphics: desktop OpenGL through glad, GLSL 130/330 (410 on macOS),
+  51 shader files. The GPU renderer uses texture buffers (`samplerBuffer`,
+  `glTexBuffer`), `glPolygonMode`, `glGetTexImage`, `glReadBuffer`,
+  `glClearDepth`: not in OpenGL ES 3.0 (ANGLE Metal). The **Classic
+  (software) renderer** draws on the CPU and only needs the blit / 2D / UI
+  shaders, so iOS starts with software rendering only, which is also the
+  DOS look. GPU renderer (needed for Remaster HD art) is a later step.
+- Port work, as a JKiOS patch set like OpenJK's (`packaging/ios/tfe/`):
+  1. iOS CMake target: TFE as a dylib exporting `jkios_engine_run`
+     (`SDL_SetMainReady` + its main), static SDL2 (UIScene patch, message box
+     fix, classes renamed, as for OpenJK) and SDL2_image.
+  2. GL: ANGLE's GLES 3.0 (already in the app: `Frameworks/libEGL`,
+     `libGLESv2`) instead of glad/desktop GL; `#version 300 es` + precision
+     for the shaders the software path uses; ImGui's OpenGL3 backend in ES3
+     mode; force the software renderer on iOS.
+  3. Paths: data in `Documents/df` (Remaster or original install: DARK.GOB,
+     etc.), settings/saves there too.
+  4. Input: SDL2 game controller (G8+) first; touch overlay later (reuse
+     JKiOS's design).
+- Picker: add "Dark Forces" (JKiOSLastGame 4, engine `tfe`) once the dylib
+  builds.
 
 ## Testing
 
