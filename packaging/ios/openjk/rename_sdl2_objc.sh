@@ -32,7 +32,8 @@ done
 PATTERN=$(echo $OWN | tr ' ' '|')
 FILES=$(grep -rlE "$PATTERN" "$SDL/src" --include=*.m --include=*.h --include=*.c || true)
 for f in $FILES; do
-    perl -pi -e "s/\\b($PATTERN)\\b/JKSDL2_\$1/g" "$f"
+    # (never a file name: SDL_uikitwindow.h is also a class's name)
+    perl -pi -e "s/\\b($PATTERN)\\b(?!\\.[hmc]\\b)/JKSDL2_\$1/g" "$f"
 done
 touch "$MARK"
 echo "Renamed $(echo $OWN | wc -w | tr -d ' ') SDL2 classes:$OWN"
