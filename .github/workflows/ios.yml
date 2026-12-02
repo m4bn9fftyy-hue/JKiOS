@@ -241,6 +241,18 @@ jobs:
           ./build_ios.sh
           test -d OpenJKDF2-iOS.app
 
+      # JKiOS: Jedi Outcast and Jedi Academy (OpenJK single player) as dylibs
+      # in the same app (packaging/ios/openjk/build_openjk.sh), then the app
+      # signed again (ad hoc) with them inside
+      - name: Build Jedi Outcast and Jedi Academy (OpenJK)
+        run: |
+          set -e
+          command -v ninja >/dev/null || brew install ninja
+          sh packaging/ios/openjk/build_openjk.sh "$RUNNER_TEMP/openjk-ws" OpenJKDF2-iOS.app
+          codesign --force --sign - --timestamp=none OpenJKDF2-iOS.app
+          codesign --verify --deep OpenJKDF2-iOS.app
+          ls -la OpenJKDF2-iOS.app OpenJKDF2-iOS.app/Frameworks
+
       - name: Package unsigned IPA
         run: |
           set -e
