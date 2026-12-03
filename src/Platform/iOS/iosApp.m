@@ -13,6 +13,7 @@
 #include <SDL.h>
 
 #include "Platform/iOS/iosApp.h"
+#include "Platform/iOS/iosLauncher.h"
 
 // JKiOS: the game picked at launch (iosApp_ChooseGame), -1 until then.
 static int iosApp_chosenGame = -1;
@@ -156,8 +157,26 @@ void iosApp_ChooseGame(void)
         NULL
     };
 
-    int buttonId = -1;
-    if (!SDL_ShowMessageBox(&data, &buttonId) || buttonId < 0) {
+    // The Star Wars-themed launcher (iosLauncher.m); the plain message box
+    // above only if it can't be shown.
+    iosLauncherGame launcherGames[SDL_arraysize(buttons)];
+    int launcherSelected = 0;
+    for (int i = 0; i < numButtons; i++) {
+        const char* subtitle = "";
+        switch (buttons[i].buttonID) {
+            case 4: subtitle = "1995  ·  Files › JKiOS › df"; break;
+            case IOSAPP_GAME_DF2: subtitle = "1997  ·  Files › JKiOS › jk1"; break;
+            case IOSAPP_GAME_MOTS: subtitle = "1998  ·  Files › JKiOS › mots"; break;
+            case 2: subtitle = "2002  ·  Files › JKiOS › jo › base"; break;
+            case 3: subtitle = "2003  ·  Files › JKiOS › ja › base"; break;
+        }
+        launcherGames[i] = (iosLauncherGame){ buttons[i].text, subtitle, buttons[i].buttonID };
+        if (buttons[i].flags & SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT) {
+            launcherSelected = i;
+        }
+    }
+    int buttonId = iosLauncher_Choose(launcherGames, numButtons, launcherSelected);
+    if (buttonId < 0 && (!SDL_ShowMessageBox(&data, &buttonId) || buttonId < 0)) {
         // No picker (or it was dismissed): the game played last.
         buttonId = lastGame;
     }
