@@ -98,8 +98,7 @@ Replaces the SDL message box picker with a full-screen UIKit launcher in
 - G8+ (GCController d-pad/stick + A) and touch; landscape, Duo inner display.
 All effects original (drawn with Core Animation, sounds synthesized at run
 time): no Star Wars audio, music, logos or film footage.
-Order: build it if the first Dark Forces attempt fails to compile, alongside
-that fix.
+Status: built (`src/Platform/iOS/iosLauncher.m`, commit 47c51f9), untested.
 
 ## Testing
 
