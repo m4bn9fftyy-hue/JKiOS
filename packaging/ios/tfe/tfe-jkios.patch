@@ -89,21 +89,23 @@ index 1fbcc55..fa1e324 100644
  		if (isMacOS && gl_maj >= 4) {
  			m_supportFlags = CAP_PBO | CAP_VBO | CAP_FBO | CAP_UBO | CAP_NON_POW_2 | CAP_TEXTURE_ARRAY;
 diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
-index 0f7689f..7c0a54a 100644
+index 0f7689f..53ba302 100644
 --- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
 +++ b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
-@@ -16,6 +16,10 @@
+@@ -16,6 +16,12 @@
  #include "screenCapture.h"
  #include <SDL.h>
  #include "gl.h"
 +#ifdef TFE_IOS
 +#include <dlfcn.h>
++#include <SDL_syswm.h>
++unsigned int g_iosScreenFramebuffer = 0;
 +#endif
 +
  #include <stdio.h>
  #include <assert.h>
  #include <algorithm>
-@@ -180,6 +184,49 @@ namespace TFE_RenderBackend
+@@ -180,6 +186,49 @@ namespace TFE_RenderBackend
  		return (SDL_GetWindowFlags(s_window) & SDL_WINDOW_MINIMIZED) != 0;
  	}
  
@@ -153,7 +155,7 @@ index 0f7689f..7c0a54a 100644
  	SDL_Window* createWindow(const WindowState& state)
  	{
  		u32 windowFlags = SDL_WINDOW_OPENGL;
-@@ -210,6 +257,13 @@ namespace TFE_RenderBackend
+@@ -210,6 +259,13 @@ namespace TFE_RenderBackend
  
  		SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, true);
  
@@ -167,13 +169,22 @@ index 0f7689f..7c0a54a 100644
  		if (s_isMacOS) {
  			// macOS specific OpenGL context setup
  			SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-@@ -235,15 +289,29 @@ namespace TFE_RenderBackend
+@@ -235,15 +291,38 @@ namespace TFE_RenderBackend
  			return nullptr;
  		}
  
 +#ifdef TFE_IOS
 +		SDL_GL_MakeCurrent(window, context);
 +		int glver = gladLoadGL(iosGetProc);
++		{
++			// On iOS the screen is SDL's own framebuffer, not framebuffer 0:
++			// RenderTarget binds this one wherever desktop GL binds 0.
++			SDL_SysWMinfo wm;
++			SDL_VERSION(&wm.version);
++			if (SDL_GetWindowWMInfo(window, &wm) && wm.subsystem == SDL_SYSWM_UIKIT)
++				g_iosScreenFramebuffer = wm.info.uikit.framebuffer;
++			TFE_System::logWrite(LOG_MSG, "RenderBackend", "iOS GL: screen framebuffer %u", g_iosScreenFramebuffer);
++		}
 +		{
 +			GLADapiproc getString = iosGetProc("glGetString");
 +			const char* ver = getString ? (const char*)((PFNGLGETSTRINGPROC)getString)(GL_VERSION) : nullptr;
@@ -198,6 +209,71 @@ index 0f7689f..7c0a54a 100644
  		OpenGL_Caps::queryCapabilities();
  		printGLInfo();
  		int tier = OpenGL_Caps::getDeviceTier();
+diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderTarget.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderTarget.cpp
+index 8865b8a..c7ac0d6 100644
+--- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderTarget.cpp
++++ b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderTarget.cpp
+@@ -4,6 +4,14 @@
+ #include "gl.h"
+ #include <assert.h>
+ 
++#ifdef TFE_IOS
++// The screen: SDL's framebuffer on iOS (renderBackend.cpp), 0 elsewhere.
++extern unsigned int g_iosScreenFramebuffer;
++#define TFE_SCREEN_FRAMEBUFFER g_iosScreenFramebuffer
++#else
++#define TFE_SCREEN_FRAMEBUFFER 0
++#endif
++
+ namespace
+ {
+ 	u32 createDepthBuffer(u32 width, u32 height)
+@@ -69,7 +77,7 @@ bool RenderTarget::create(s32 textureCount, TextureGpu** textures, bool depthBuf
+ 		return false;
+ 	}
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
++	glBindFramebuffer(GL_FRAMEBUFFER, TFE_SCREEN_FRAMEBUFFER);
+ 	return true;
+ }
+ 
+@@ -121,7 +129,7 @@ void RenderTarget::clear(const f32* color, f32 depth, u8 stencil, bool clearColo
+ 
+ void RenderTarget::unbind()
+ {
+-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
++	glBindFramebuffer(GL_FRAMEBUFFER, TFE_SCREEN_FRAMEBUFFER);
+ }
+ 
+ void RenderTarget::copy(RenderTarget* dst, RenderTarget* src)
+@@ -133,13 +141,18 @@ void RenderTarget::copy(RenderTarget* dst, RenderTarget* src)
+ 					  0, 0, dst->getTexture()->getWidth(), dst->getTexture()->getHeight(),	// dst rect
+ 					  GL_COLOR_BUFFER_BIT, GL_NEAREST);
+ 
+-	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++	glBindFramebuffer(GL_READ_FRAMEBUFFER, TFE_SCREEN_FRAMEBUFFER);
++	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, TFE_SCREEN_FRAMEBUFFER);
+ }
+ 
+ void RenderTarget::copyBackbufferToTarget(RenderTarget* dst)
+ {
++#ifdef TFE_IOS
++	glBindFramebuffer(GL_READ_FRAMEBUFFER, TFE_SCREEN_FRAMEBUFFER);
++	glReadBuffer(GL_COLOR_ATTACHMENT0);
++#else
+ 	glReadBuffer(GL_BACK);
++#endif
+ 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst->m_gpuHandle);
+ 
+ 	DisplayInfo displayInfo;
+@@ -149,5 +162,5 @@ void RenderTarget::copyBackbufferToTarget(RenderTarget* dst)
+ 		0, 0, dst->getTexture()->getWidth(), dst->getTexture()->getHeight(),	// dst rect
+ 		GL_COLOR_BUFFER_BIT, GL_NEAREST);
+ 
+-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, TFE_SCREEN_FRAMEBUFFER);
+ }
 diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp
 index bbe7ed8..4d9075d 100644
 --- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp
