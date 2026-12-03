@@ -39,13 +39,17 @@ if git -C TheForceEngine apply --check "$HERE/tfe-jkios.patch" 2>/dev/null; then
     git -C TheForceEngine apply "$HERE/tfe-jkios.patch"
 fi
 
-# SDL2_image, static, PNG/JPG through stb (what TFE's UI images need)
+# SDL2_image, static, PNG/JPG through stb (what TFE's UI images need).
+# Cross-compiling for iOS, CMake looks for packages under the SDK unless the
+# prefix is a find root too, so SDL2 is also named outright.
 if [ ! -d SDL2_image ]; then
     git clone --depth 1 -b release-2.8.x https://github.com/libsdl-org/SDL_image.git SDL2_image
 fi
 if [ ! -f "$P/lib/libSDL2_image.a" ]; then
     cmake -S SDL2_image -B build/device/SDL2_image -G Ninja --toolchain "$TC" -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_SHARED_LIBS=OFF -DCMAKE_PREFIX_PATH="$P" -DCMAKE_INSTALL_PREFIX="$P" \
+        -DCMAKE_FIND_ROOT_PATH="$P" -DSDL2_DIR="$P/lib/cmake/SDL2" \
+        -DSDL2_LIBRARY="$P/lib/libSDL2.a" -DSDL2_INCLUDE_DIR="$P/include/SDL2" \
         -DSDL2IMAGE_SAMPLES=OFF -DSDL2IMAGE_TESTS=OFF -DSDL2IMAGE_VENDORED=OFF \
         -DSDL2IMAGE_BACKEND_STB=ON -DSDL2IMAGE_BACKEND_IMAGEIO=OFF \
         -DSDL2IMAGE_AVIF=OFF -DSDL2IMAGE_JXL=OFF -DSDL2IMAGE_TIF=OFF -DSDL2IMAGE_WEBP=OFF
@@ -54,7 +58,9 @@ if [ ! -f "$P/lib/libSDL2_image.a" ]; then
 fi
 
 cmake -S TheForceEngine -B build/device/tfe -G Ninja --toolchain "$TC" -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_PREFIX_PATH="$P" -DENABLE_SYSMIDI=OFF -DENABLE_EDITOR=OFF -DENABLE_ADJUSTABLEHUD_MOD=OFF
+    -DCMAKE_PREFIX_PATH="$P" -DCMAKE_FIND_ROOT_PATH="$P" \
+    -DSDL2_DIR="$P/lib/cmake/SDL2" -DSDL2_image_DIR="$P/lib/cmake/SDL2_image" \
+    -DENABLE_SYSMIDI=OFF -DENABLE_EDITOR=OFF -DENABLE_ADJUSTABLEHUD_MOD=OFF
 cmake --build build/device/tfe
 
 LIB=$(find build/device/tfe -name 'libtfe*.dylib' -o -name 'libtheforceengine*.dylib' | head -1)
