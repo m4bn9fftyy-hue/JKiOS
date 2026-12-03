@@ -77,12 +77,24 @@ STAGE=$WS/build/jkios-openjk
 rm -rf "$STAGE"
 mkdir -p "$STAGE/Frameworks"
 
-sh OpenJK/ios/build.sh device jo
+# On failure, show why CMake's checks failed (the configure log isn't in the
+# CI output otherwise)
+explain_failure() {
+    for log in "$B"/*/CMakeFiles/CMakeConfigureLog.yaml; do
+        [ -f "$log" ] || continue
+        echo "=== $log (errors)"
+        grep -n -B2 -A12 -E "error:|ld: |exitCode: [1-9]" "$log" | head -120
+    done
+    exit 1
+}
+echo "Host: $(uname -m), $(xcode-select -p), SDK $(xcrun --sdk iphoneos --show-sdk-path)"
+
+sh OpenJK/ios/build.sh device jo || explain_failure
 cp "$(find_one "$B/openjk" 'libopenjo_sp*.dylib')" "$STAGE/Frameworks/openjo_sp.dylib"
 cp "$(find_one "$B/openjk" 'rdjosp-vanilla_arm64.dylib')" "$STAGE/"
 cp "$(find_one "$B/openjk" 'jospgamearm64.dylib')" "$STAGE/"
 
-sh OpenJK/ios/build.sh device ja
+sh OpenJK/ios/build.sh device ja || explain_failure
 cp "$(find_one "$B/openjk-ja" 'libopenjk_sp*.dylib')" "$STAGE/Frameworks/openjk_sp.dylib"
 cp "$(find_one "$B/openjk-ja" 'rdsp-vanilla_arm64.dylib')" "$STAGE/"
 cp "$(find_one "$B/openjk-ja" 'jagamearm64.dylib')" "$STAGE/"
