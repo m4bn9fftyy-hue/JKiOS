@@ -37,6 +37,62 @@ index 335e29b..ff94d82 100644
  		set(THREADS_PREFER_PTHREAD_FLAG ON)
  		find_package(Threads REQUIRED)
  		find_package(PkgConfig REQUIRED)
+diff --git a/TheForceEngine/TFE_DarkForces/GameUI/escapeMenu.cpp b/TheForceEngine/TFE_DarkForces/GameUI/escapeMenu.cpp
+index 52e3ec4..cd1f849 100644
+--- a/TheForceEngine/TFE_DarkForces/GameUI/escapeMenu.cpp
++++ b/TheForceEngine/TFE_DarkForces/GameUI/escapeMenu.cpp
+@@ -768,6 +768,9 @@ namespace TFE_DarkForces
+ 
+ 		s32 mx, my;
+ 		TFE_Input::getMousePos(&mx, &my);
++#ifdef TFE_IOS
++		TFE_Input::ios_padCursor(&mx, &my);
++#endif
+ 		s_emState.cursorPosAccum = { mx, my };
+ 
+ 		if (displayInfo.width >= displayInfo.height)
+diff --git a/TheForceEngine/TFE_DarkForces/GameUI/menu.cpp b/TheForceEngine/TFE_DarkForces/GameUI/menu.cpp
+index 31868b1..f5919dd 100644
+--- a/TheForceEngine/TFE_DarkForces/GameUI/menu.cpp
++++ b/TheForceEngine/TFE_DarkForces/GameUI/menu.cpp
+@@ -62,6 +62,9 @@ namespace TFE_DarkForces
+ 
+ 		s32 mx, my;
+ 		TFE_Input::getMousePos(&mx, &my);
++#ifdef TFE_IOS
++		TFE_Input::ios_padCursor(&mx, &my);
++#endif
+ 		s_cursorPosAccum = { 12*mx/10, my };	// Account for 320x200 in 4:3 scaling.
+ 		
+ 		// Load the replay PDA positions. 
+diff --git a/TheForceEngine/TFE_DarkForces/Landru/cutscene.cpp b/TheForceEngine/TFE_DarkForces/Landru/cutscene.cpp
+index b2ac86a..f1a9df4 100644
+--- a/TheForceEngine/TFE_DarkForces/Landru/cutscene.cpp
++++ b/TheForceEngine/TFE_DarkForces/Landru/cutscene.cpp
+@@ -746,6 +746,9 @@ namespace TFE_DarkForces
+ 		// Skip check comes first so the user's "get me out of here" press
+ 		// is responsive even if the decoder is busy. We special-case
+ 		// Alt+Enter (fullscreen toggle) so it doesn't double as a skip.
++#ifdef TFE_IOS
++		TFE_Input::ios_markCutsceneFrame();
++#endif
+ 		if (TFE_Input::keyPressed(KEY_ESCAPE) ||
+ 			(TFE_Input::keyPressed(KEY_RETURN) && !TFE_Input::keyDown(KEY_LALT) && !TFE_Input::keyDown(KEY_RALT)) ||
+ 			TFE_Input::keyPressed(KEY_SPACE))
+diff --git a/TheForceEngine/TFE_DarkForces/Landru/cutscene_player.cpp b/TheForceEngine/TFE_DarkForces/Landru/cutscene_player.cpp
+index 798c052..f89b0bb 100644
+--- a/TheForceEngine/TFE_DarkForces/Landru/cutscene_player.cpp
++++ b/TheForceEngine/TFE_DarkForces/Landru/cutscene_player.cpp
+@@ -207,6 +207,9 @@ namespace TFE_DarkForces
+ 	JBool cutscenePlayer_update()
+ 	{
+ 		if (s_scene == SCENE_EXIT) { return JFALSE; }
++#ifdef TFE_IOS
++		TFE_Input::ios_markCutsceneFrame();
++#endif
+ 
+ 		// TFE: Added since inputs can be skipped at low framerates.
+ 		// Ignore Enter key if player is pressing Alt-Enter (to switch between windowed and fullscreen)
 diff --git a/TheForceEngine/TFE_FileSystem/paths-posix.cpp b/TheForceEngine/TFE_FileSystem/paths-posix.cpp
 index d39c337..45c43d2 100644
 --- a/TheForceEngine/TFE_FileSystem/paths-posix.cpp
@@ -68,28 +124,102 @@ index d39c337..45c43d2 100644
  		return FileUtil::exists("settings.ini");
  	}
  
+diff --git a/TheForceEngine/TFE_Input/input.cpp b/TheForceEngine/TFE_Input/input.cpp
+index 6104eba..5e56f53 100644
+--- a/TheForceEngine/TFE_Input/input.cpp
++++ b/TheForceEngine/TFE_Input/input.cpp
+@@ -1,4 +1,8 @@
+ #include <TFE_Input/input.h>
++#ifdef TFE_IOS
++#include <TFE_RenderBackend/renderBackend.h>
++#include <cmath>
++#endif
+ #include <TFE_FileSystem/filestream.h>
+ #include <TFE_System/system.h>
+ #include <TFE_System/parser.h>
+@@ -528,4 +532,48 @@ namespace TFE_Input
+ 	{
+ 		return c_keyModNames[mod];
+ 	}
++
++#ifdef TFE_IOS
++	static f64 s_iosMenuTime = -100.0;
++	static f64 s_iosCutsceneTime = -100.0;
++	void ios_markMenuFrame() { s_iosMenuTime = TFE_System::getTime(); }
++	void ios_markCutsceneFrame() { s_iosCutsceneTime = TFE_System::getTime(); }
++	bool ios_menuActive() { return TFE_System::getTime() - s_iosMenuTime < 0.25; }
++	bool ios_cutsceneActive() { return TFE_System::getTime() - s_iosCutsceneTime < 0.25; }
++
++	void ios_padCursor(s32* mx, s32* my)
++	{
++		static s32 s_lastX = -100000, s_lastY = -100000;
++		static f32 s_x = 0.0f, s_y = 0.0f;
++		static f64 s_lastTime = 0.0;
++		DisplayInfo display;
++		TFE_RenderBackend::getDisplayInfo(&display);
++		const f64 now = TFE_System::getTime();
++		f32 dt = f32(now - s_lastTime);
++		if (dt > 0.1f || dt < 0.0f) { dt = 0.0f; }	// back in a menu after a while
++		s_lastTime = now;
++
++		if (*mx != s_lastX || *my != s_lastY)	// the finger moved: follow it
++		{
++			s_x = f32(*mx); s_y = f32(*my);
++			s_lastX = *mx; s_lastY = *my;
++		}
++		const f32 lx = getAxis(AXIS_LEFT_X);
++		const f32 ly = getAxis(AXIS_LEFT_Y);	// up is positive
++		const f32 dead = 0.18f;
++		const f32 speed = f32(display.height) * 1.1f;	// full tilt: a screen height in ~0.9 s
++		if (fabsf(lx) > dead) { s_x += lx * fabsf(lx) * speed * dt; }
++		if (fabsf(ly) > dead) { s_y -= ly * fabsf(ly) * speed * dt; }
++		// The D-pad nudges it, for small buttons.
++		const f32 nudge = f32(display.height) * 0.5f * dt;
++		if (buttonDown(CONTROLLER_BUTTON_DPAD_LEFT))  { s_x -= nudge; }
++		if (buttonDown(CONTROLLER_BUTTON_DPAD_RIGHT)) { s_x += nudge; }
++		if (buttonDown(CONTROLLER_BUTTON_DPAD_UP))    { s_y -= nudge; }
++		if (buttonDown(CONTROLLER_BUTTON_DPAD_DOWN))  { s_y += nudge; }
++		if (s_x < 0.0f) { s_x = 0.0f; } else if (s_x > f32(display.width) - 1.0f) { s_x = f32(display.width) - 1.0f; }
++		if (s_y < 0.0f) { s_y = 0.0f; } else if (s_y > f32(display.height) - 1.0f) { s_y = f32(display.height) - 1.0f; }
++		*mx = s32(s_x); *my = s32(s_y);
++		ios_markMenuFrame();
++	}
++#endif
+ }
+diff --git a/TheForceEngine/TFE_Input/input.h b/TheForceEngine/TFE_Input/input.h
+index 6f0b804..ea5d6f1 100644
+--- a/TheForceEngine/TFE_Input/input.h
++++ b/TheForceEngine/TFE_Input/input.h
+@@ -57,6 +57,17 @@ namespace TFE_Input
+ 	bool mouseDown(MouseButton button);
+ 	bool mousePressed(MouseButton button);
+ 	bool relativeModeEnabled();
++#ifdef TFE_IOS
++	// JKiOS: the game's own menus and cutscenes mark the frames they run in,
++	// so a controller or touch can act as a mouse there and not in play.
++	void ios_markMenuFrame();
++	void ios_markCutsceneFrame();
++	bool ios_menuActive();
++	bool ios_cutsceneActive();
++	// Left stick moves the menu pointer (in getMousePos units); a touch
++	// that moves puts it under the finger.
++	void ios_padCursor(s32* mx, s32* my);
++#endif
+ 	void setRepeating(bool repeat);
+ 	bool isRepeating();
+ 	void setKeyPress(KeyboardCode key);
 diff --git a/TheForceEngine/TFE_Input/inputMapping.cpp b/TheForceEngine/TFE_Input/inputMapping.cpp
-index d1a47c6..77b907c 100644
+index d1a47c6..27508e1 100644
 --- a/TheForceEngine/TFE_Input/inputMapping.cpp
 +++ b/TheForceEngine/TFE_Input/inputMapping.cpp
-@@ -1,3 +1,5 @@
-+#include <algorithm>
-+#include <cmath>
- #include <cstring>
- 
- #include "inputMapping.h"
-@@ -634,6 +636,52 @@ namespace TFE_Input
+@@ -634,6 +634,24 @@ namespace TFE_Input
  		s32 mouseAbsX, mouseAbsY;
  		SDL_GetRelativeMouseState(&mouseX, &mouseY);
  		SDL_GetMouseState(&mouseAbsX, &mouseAbsY);
 +#ifdef TFE_IOS
-+		// JKiOS: touches arrive in points, but the game's menus are laid out
-+		// in drawable pixels: scale them. In menus (no relative mouse), the
-+		// left stick moves the pointer and Cross/A clicks.
++		// JKiOS: touches arrive in points, but the game lays out its menus in
++		// drawable pixels: scale them.
 +		{
-+			static f32 s_iosCurX = -1.0f, s_iosCurY = -1.0f;
-+			static s32 s_iosLastX = -100000, s_iosLastY = -100000;
-+			static bool s_iosPadClick = false;
 +			s32 ww = 1, wh = 1, dw = 1, dh = 1;
 +			SDL_Window* iosWin = SDL_GL_GetCurrentWindow();
 +			if (iosWin)
@@ -97,35 +227,11 @@ index d1a47c6..77b907c 100644
 +				SDL_GetWindowSize(iosWin, &ww, &wh);
 +				SDL_GL_GetDrawableSize(iosWin, &dw, &dh);
 +			}
-+			const f32 scale = (ww > 0 && dw > 0) ? f32(dw) / f32(ww) : 1.0f;
-+			if (mouseAbsX != s_iosLastX || mouseAbsY != s_iosLastY || s_iosCurX < 0.0f)
++			if (ww > 0 && wh > 0 && dw > 0)
 +			{
-+				s_iosLastX = mouseAbsX; s_iosLastY = mouseAbsY;
-+				s_iosCurX = f32(mouseAbsX) * scale; s_iosCurY = f32(mouseAbsY) * scale;
++				mouseAbsX = s32(f32(mouseAbsX) * f32(dw) / f32(ww));
++				mouseAbsY = s32(f32(mouseAbsY) * f32(dh) / f32(wh));
 +			}
-+			if (!TFE_Input::relativeModeEnabled())
-+			{
-+				const f32 lx = TFE_Input::getAxis(AXIS_LEFT_X);
-+				const f32 ly = TFE_Input::getAxis(AXIS_LEFT_Y);	// up is positive
-+				const f32 dead = 0.2f;
-+				const f32 speed = f32(dh) / 70.0f;	// full tilt: about a screen height a second
-+				if (fabsf(lx) > dead) { s_iosCurX += lx * fabsf(lx) * speed; }
-+				if (fabsf(ly) > dead) { s_iosCurY -= ly * fabsf(ly) * speed; }
-+				s_iosCurX = std::max(0.0f, std::min(s_iosCurX, f32(dw - 1)));
-+				s_iosCurY = std::max(0.0f, std::min(s_iosCurY, f32(dh - 1)));
-+
-+				const bool aDown = TFE_Input::buttonDown(CONTROLLER_BUTTON_A);
-+				if (aDown && !s_iosPadClick) { TFE_Input::setMouseButtonDown(MBUTTON_LEFT); }
-+				else if (!aDown && s_iosPadClick) { TFE_Input::setMouseButtonUp(MBUTTON_LEFT); }
-+				s_iosPadClick = aDown;
-+			}
-+			else if (s_iosPadClick)
-+			{
-+				TFE_Input::setMouseButtonUp(MBUTTON_LEFT);
-+				s_iosPadClick = false;
-+			}
-+			mouseAbsX = s32(s_iosCurX);
-+			mouseAbsY = s32(s_iosCurY);
 +		}
 +#endif
  
@@ -582,10 +688,20 @@ index 0000000..e48c5ce
 +
 +#endif // TFE_IOS
 diff --git a/TheForceEngine/main.cpp b/TheForceEngine/main.cpp
-index e3441ff..9dab6da 100644
+index e3441ff..1d6d117 100644
 --- a/TheForceEngine/main.cpp
 +++ b/TheForceEngine/main.cpp
-@@ -109,6 +109,9 @@ void handleEvent(SDL_Event& Event)
+@@ -79,6 +79,9 @@ static u32  s_monitorHeight = 720;
+ static char s_screenshotTime[TFE_MAX_PATH];
+ static s32  s_startupGame = -1;
+ static IGame* s_curGame = nullptr;
++#ifdef TFE_IOS
++static bool s_iosPadClick = false;	// JKiOS: Cross/A is holding the menu mouse button
++#endif
+ static const char* s_loadRequestFilename = nullptr;
+ 
+ void parseOption(const char* name, const std::vector<const char*>& values, bool longName);
+@@ -109,6 +112,9 @@ void handleEvent(SDL_Event& Event)
  			if (SDL_IsGameController(cIdx))
  			{
  				SDL_GameController* controller = SDL_GameControllerOpen(cIdx);
@@ -595,7 +711,18 @@ index e3441ff..9dab6da 100644
  				SDL_Joystick* j = SDL_GameControllerGetJoystick(controller);
  				SDL_JoystickID joyId = SDL_JoystickInstanceID(j);
  
-@@ -191,6 +194,18 @@ void handleEvent(SDL_Event& Event)
+@@ -118,6 +124,10 @@ void handleEvent(SDL_Event& Event)
+ 		} break;
+ 		case SDL_MOUSEBUTTONDOWN:
+ 		{
++#ifdef TFE_IOS
++			// JKiOS: in play a tap is not a shot; touch clicks only in menus.
++			if (Event.button.which == SDL_TOUCH_MOUSEID && TFE_Input::relativeModeEnabled() && !TFE_Input::ios_menuActive()) { break; }
++#endif
+ 			TFE_Input::setMouseButtonDown(MouseButton(Event.button.button - SDL_BUTTON_LEFT));
+ 		} break;
+ 		case SDL_MOUSEBUTTONUP:
+@@ -191,6 +201,21 @@ void handleEvent(SDL_Event& Event)
  		} break;
  		case SDL_CONTROLLERBUTTONDOWN:
  		{
@@ -606,6 +733,9 @@ index e3441ff..9dab6da 100644
 +			}
 +			// JKiOS: no keyboard on a phone. Options/Start = Esc (the game
 +			// menu, skips cutscenes), Share/Back = Enter (menus, briefings).
++			// In the game's menus Cross/A clicks at the pointer.
++			if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_A && TFE_Input::ios_menuActive())
++			{ TFE_Input::setMouseButtonDown(MBUTTON_LEFT); s_iosPadClick = true; }
 +			if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_START)
 +			{ TFE_Input::setKeyDown(KEY_ESCAPE, false); TFE_Input::setBufferedKey(KEY_ESCAPE); }
 +			else if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK)
@@ -614,11 +744,13 @@ index e3441ff..9dab6da 100644
  			if (Event.cbutton.button < CONTROLLER_BUTTON_COUNT)
  			{
  				TFE_Input::setButtonDown(Button(Event.cbutton.button));
-@@ -198,11 +213,27 @@ void handleEvent(SDL_Event& Event)
+@@ -198,11 +223,30 @@ void handleEvent(SDL_Event& Event)
  		} break;
  		case SDL_CONTROLLERBUTTONUP:
  		{
 +#ifdef TFE_IOS
++			if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_A && s_iosPadClick)
++			{ TFE_Input::setMouseButtonUp(MBUTTON_LEFT); s_iosPadClick = false; }
 +			if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_START) { TFE_Input::setKeyUp(KEY_ESCAPE); }
 +			else if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) { TFE_Input::setKeyUp(KEY_RETURN); }
 +#endif
@@ -632,7 +764,8 @@ index e3441ff..9dab6da 100644
 +		// still reach TFE's own menus as mouse clicks.
 +		case SDL_FINGERDOWN:
 +		{
-+			TFE_Input::setKeyDown(KEY_SPACE, false);
++			// Only in cutscenes: in play Space is jump.
++			if (TFE_Input::ios_cutsceneActive()) { TFE_Input::setKeyDown(KEY_SPACE, false); }
 +		} break;
 +		case SDL_FINGERUP:
 +		{
@@ -642,7 +775,7 @@ index e3441ff..9dab6da 100644
  		default:
  		{
  		} break;
-@@ -211,6 +242,11 @@ void handleEvent(SDL_Event& Event)
+@@ -211,6 +255,11 @@ void handleEvent(SDL_Event& Event)
  
  bool sdlInit()
  {
