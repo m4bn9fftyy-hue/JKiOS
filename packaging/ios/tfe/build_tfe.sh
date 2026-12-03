@@ -60,7 +60,10 @@ fi
 # (they're built in, so there's nothing to find on iOS): drop those lookups.
 sed -i '' -e 's/find_dependency(JPEG)//' -e 's/find_dependency(PNG)//' "$P/lib/cmake/SDL2_image/SDL2_imageConfig.cmake"
 
+# CMAKE_SYSTEM_PROCESSOR is empty for iOS; AngelScript's ARM64 call glue
+# (as_callfunc_arm64_xcode.S) is only added when it says aarch64
 cmake -S TheForceEngine -B build/device/tfe -G Ninja --toolchain "$TC" -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
     -DCMAKE_PREFIX_PATH="$P" -DCMAKE_FIND_ROOT_PATH="$P" \
     -DSDL2_DIR="$P/lib/cmake/SDL2" -DSDL2_image_DIR="$P/lib/cmake/SDL2_image" \
     -DENABLE_SYSMIDI=OFF -DENABLE_EDITOR=OFF -DENABLE_ADJUSTABLEHUD_MOD=OFF
