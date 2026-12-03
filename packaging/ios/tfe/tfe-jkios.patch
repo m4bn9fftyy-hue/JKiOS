@@ -448,3 +448,50 @@ index 0000000..e48c5ce
 +}
 +
 +#endif // TFE_IOS
+diff --git a/TheForceEngine/main.cpp b/TheForceEngine/main.cpp
+index e3441ff..6b931a9 100644
+--- a/TheForceEngine/main.cpp
++++ b/TheForceEngine/main.cpp
+@@ -191,6 +191,14 @@ void handleEvent(SDL_Event& Event)
+ 		} break;
+ 		case SDL_CONTROLLERBUTTONDOWN:
+ 		{
++#ifdef TFE_IOS
++			// JKiOS: no keyboard on a phone. Options/Start = Esc (the game
++			// menu, skips cutscenes), Share/Back = Enter (menus, briefings).
++			if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_START)
++			{ TFE_Input::setKeyDown(KEY_ESCAPE, false); TFE_Input::setBufferedKey(KEY_ESCAPE); }
++			else if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK)
++			{ TFE_Input::setKeyDown(KEY_RETURN, false); TFE_Input::setBufferedKey(KEY_RETURN); }
++#endif
+ 			if (Event.cbutton.button < CONTROLLER_BUTTON_COUNT)
+ 			{
+ 				TFE_Input::setButtonDown(Button(Event.cbutton.button));
+@@ -198,11 +206,27 @@ void handleEvent(SDL_Event& Event)
+ 		} break;
+ 		case SDL_CONTROLLERBUTTONUP:
+ 		{
++#ifdef TFE_IOS
++			if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_START) { TFE_Input::setKeyUp(KEY_ESCAPE); }
++			else if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) { TFE_Input::setKeyUp(KEY_RETURN); }
++#endif
+ 			if (Event.cbutton.button < CONTROLLER_BUTTON_COUNT)
+ 			{
+ 				TFE_Input::setButtonUp(Button(Event.cbutton.button));
+ 			}
+ 		} break;
++#ifdef TFE_IOS
++		// JKiOS: a tap on the screen = Space (next cutscene scene). Taps
++		// still reach TFE's own menus as mouse clicks.
++		case SDL_FINGERDOWN:
++		{
++			TFE_Input::setKeyDown(KEY_SPACE, false);
++		} break;
++		case SDL_FINGERUP:
++		{
++			TFE_Input::setKeyUp(KEY_SPACE);
++		} break;
++#endif
+ 		default:
+ 		{
+ 		} break;
