@@ -72,6 +72,30 @@ static NSData* iosLauncher_HumSound(void)
     });
 }
 
+// The player's own sounds, if they've put them in the app's Documents:
+// launcher-sounds/<name>.mp3 (ignite, hum, off, hyperspace, blaster,
+// whoosh1..5). They're never part of the app itself. Without them the
+// launcher uses the synthesised sounds above.
+static AVAudioPlayer* iosLauncher_Player(NSString* name, NSData* fallback)
+{
+    NSString* docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString* path = [[docs stringByAppendingPathComponent:@"launcher-sounds"]
+                      stringByAppendingPathComponent:[name stringByAppendingString:@".mp3"]];
+    AVAudioPlayer* p = nil;
+    if ([NSFileManager.defaultManager fileExistsAtPath:path]) {
+        p = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path] error:nil];
+    }
+    if (!p && fallback) {
+        p = [[AVAudioPlayer alloc] initWithData:fallback error:nil];
+    }
+    [p prepareToPlay];
+    return p;
+}
+
+// Sounds that must outlive the launcher (the hyperspace tail plays on while
+// the game starts)
+static NSMutableArray<AVAudioPlayer*>* iosLauncher_lingering;
+
 // ---------------------------------------------------------------------------
 
 @interface IosLauncherViewController : UIViewController
@@ -86,8 +110,14 @@ static NSData* iosLauncher_HumSound(void)
     NSMutableArray<UIView*>* _rows;
     UIView* _list;
     CAEmitterLayer* _stars;
-    AVAudioPlayer* _zap;
-    AVAudioPlayer* _hum;
+    AVAudioPlayer* _zap;       // blaster (move)
+    NSArray<AVAudioPlayer*>* _whooshes; // saber swings (move)
+    AVAudioPlayer* _ignite;    // launcher opens
+    AVAudioPlayer* _hum;       // loops while the launcher is open
+    AVAudioPlayer* _off;       // choosing: the saber shuts off
+    AVAudioPlayer* _hyperspace; // then the jump
+    BOOL _customSounds;
+    CALayer* _blade;           // the lit saber under the selected game
     CADisplayLink* _padLink;
     float _lastPadY;
     BOOL _padADown;
@@ -172,13 +202,80 @@ static NSData* iosLauncher_HumSound(void)
 
     NSError* err = nil;
     [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryAmbient error:&err];
-    _zap = [[AVAudioPlayer alloc] initWithData:iosLauncher_ZapSound() error:&err];
-    _hum = [[AVAudioPlayer alloc] initWithData:iosLauncher_HumSound() error:&err];
-    [_zap prepareToPlay];
-    [_hum prepareToPlay];
+    [[AVAudioSession sharedInstance] setActive:YES error:&err];
+    _ignite = iosLauncher_Player(@"ignite", iosLauncher_HumSound());
+    _hum = iosLauncher_Player(@"hum", nil);
+    _customSounds = (_hum != nil);
+    _hum.numberOfLoops = -1;
+    _hum.volume = 0;
+    _zap = iosLauncher_Player(@"blaster", iosLauncher_ZapSound());
+    if (_customSounds) _zap.volume = 0.3; // under the saber whooshes
+    NSMutableArray* whooshes = [NSMutableArray array];
+    for (int i = 1; i <= 5; i++) {
+        AVAudioPlayer* w = iosLauncher_Player([NSString stringWithFormat:@"whoosh%d", i], nil);
+        if (w) [whooshes addObject:w];
+    }
+    _whooshes = whooshes;
+    _off = iosLauncher_Player(@"off", nil);
+    _hyperspace = iosLauncher_Player(@"hyperspace", nil);
+
+    // The saber under the selected game
+    _blade = [CALayer layer];
+    _blade.anchorPoint = CGPointMake(0, 0.5);
+    _blade.cornerRadius = 2.5;
+    _blade.backgroundColor = UIColor.whiteColor.CGColor;
+    _blade.shadowColor = [UIColor colorWithRed:0.25 green:0.7 blue:1 alpha:1].CGColor;
+    _blade.shadowRadius = 9;
+    _blade.shadowOpacity = 1;
+    _blade.shadowOffset = CGSizeZero;
+    CABasicAnimation* flicker = [CABasicAnimation animationWithKeyPath:@"shadowRadius"];
+    flicker.fromValue = @8;
+    flicker.toValue = @12;
+    flicker.duration = 0.06;
+    flicker.autoreverses = YES;
+    flicker.repeatCount = HUGE_VALF;
+    [_blade addAnimation:flicker forKey:@"flicker"];
+    [self.view.layer addSublayer:_blade];
 
     _padLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(pollPad)];
     [_padLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (CGRect)bladeFrameForRow:(int)i
+{
+    CGRect rf = [_list convertRect:_rows[i].frame toView:self.view];
+    return CGRectMake(rf.origin.x + 12, CGRectGetMaxY(rf) - 4, rf.size.width - 24, 5);
+}
+
+- (void)placeBlade:(BOOL)animated
+{
+    CGRect f = [self bladeFrameForRow:self.selected];
+    [CATransaction begin];
+    [CATransaction setDisableActions:!animated];
+    [CATransaction setAnimationDuration:0.16];
+    _blade.bounds = CGRectMake(0, 0, f.size.width, f.size.height);
+    _blade.position = CGPointMake(f.origin.x, CGRectGetMidY(f));
+    [CATransaction commit];
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    // The saber ignites as the launcher opens, then hums while it's open
+    [self placeBlade:NO];
+    CABasicAnimation* ignite = [CABasicAnimation animationWithKeyPath:@"transform.scale.x"];
+    ignite.fromValue = @0.0;
+    ignite.toValue = @1.0;
+    ignite.duration = 0.35;
+    ignite.beginTime = CACurrentMediaTime() + 0.3;
+    ignite.fillMode = kCAFillModeBackwards;
+    ignite.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [_blade addAnimation:ignite forKey:@"ignite"];
+    [_ignite play];
+    if (_hum) {
+        [_hum playAtTime:_hum.deviceCurrentTime + 0.6];
+        [_hum setVolume:1.0 fadeDuration:1.2];
+    }
 }
 
 - (void)viewDidLayoutSubviews
@@ -213,6 +310,7 @@ static NSData* iosLauncher_HumSound(void)
         s.frame = CGRectMake(18, rowH * 0.58, width - 36, rowH * 0.32);
     }
     [self highlight];
+    [self placeBlade:NO];
 }
 
 - (void)highlight
@@ -272,50 +370,48 @@ static NSData* iosLauncher_HumSound(void)
 
     _zap.currentTime = 0;
     [_zap play];
+    if (_whooshes.count) {
+        AVAudioPlayer* w = _whooshes[arc4random_uniform((uint32_t)_whooshes.count)];
+        w.currentTime = 0;
+        [w play];
+    }
     self.selected = index;
     [self highlight];
+    [self placeBlade:YES];
     UIImpactFeedbackGenerator* tick = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [tick impactOccurred];
 }
 
-// A lightsaber igniting across the chosen game, then the jump to lightspeed
+// Choosing: the saber shuts off, then the jump to lightspeed. Timed to the
+// sounds: "off" (~1.4 s, loudest 0.3-0.9 s) and "hyperspace" (~5.6 s:
+// builds to 1.5 s, surges 1.6-2.5 s, fades out by ~4.8 s). The game starts
+// at the surge's peak; the rest of the sound plays on over it.
+static const double kOffToJump = 1.0;    // hyperspace starts this long after choosing
+static const double kJumpBuild = 1.55;   // star trails grow until here (hyperspace time)
+static const double kJumpFlash = 2.45;   // full blue-white flash (hyperspace time)
+static const double kJumpDone = 2.75;    // the game takes over
+
 - (void)choose
 {
     if (self.busy) return;
     self.busy = YES;
-    UIView* row = _rows[self.selected];
-    CGRect rf = [_list convertRect:row.frame toView:self.view];
-
-    CALayer* blade = [CALayer layer];
-    blade.anchorPoint = CGPointMake(0, 0.5);
-    blade.bounds = CGRectMake(0, 0, rf.size.width - 24, 6);
-    blade.position = CGPointMake(rf.origin.x + 12, CGRectGetMaxY(rf) - 4);
-    blade.cornerRadius = 3;
-    blade.backgroundColor = UIColor.whiteColor.CGColor;
-    blade.shadowColor = [UIColor colorWithRed:0.25 green:0.7 blue:1 alpha:1].CGColor;
-    blade.shadowRadius = 9;
-    blade.shadowOpacity = 1;
-    blade.shadowOffset = CGSizeZero;
-    [self.view.layer addSublayer:blade];
-    CABasicAnimation* ignite = [CABasicAnimation animationWithKeyPath:@"transform.scale.x"];
-    ignite.fromValue = @0.0;
-    ignite.toValue = @1.0;
-    ignite.duration = 0.3;
-    ignite.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    [blade addAnimation:ignite forKey:@"ignite"];
-    CABasicAnimation* flicker = [CABasicAnimation animationWithKeyPath:@"shadowRadius"];
-    flicker.fromValue = @8;
-    flicker.toValue = @12;
-    flicker.duration = 0.06;
-    flicker.autoreverses = YES;
-    flicker.repeatCount = HUGE_VALF;
-    [blade addAnimation:flicker forKey:@"flicker"];
-    _hum.currentTime = 0;
-    [_hum play];
+    [_hum setVolume:0 fadeDuration:0.35];
+    [_off play];
     UIImpactFeedbackGenerator* thud = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
     [thud impactOccurred];
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    // The blade retracts with the "off" sound's body (0.3-0.9 s)
+    CABasicAnimation* retract = [CABasicAnimation animationWithKeyPath:@"transform.scale.x"];
+    retract.fromValue = @1.0;
+    retract.toValue = @0.0;
+    retract.beginTime = CACurrentMediaTime() + 0.25;
+    retract.duration = 0.65;
+    retract.fillMode = kCAFillModeForwards;
+    retract.removedOnCompletion = NO;
+    retract.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+    [_blade addAnimation:retract forKey:@"retract"];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kOffToJump * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self lightspeed];
     });
 }
@@ -324,54 +420,84 @@ static NSData* iosLauncher_HumSound(void)
 {
     CGRect b = self.view.bounds;
     CGPoint c = CGPointMake(b.size.width / 2, b.size.height / 2);
+    if (_hyperspace) {
+        [_hyperspace play];
+        if (!iosLauncher_lingering) iosLauncher_lingering = [NSMutableArray array];
+        [iosLauncher_lingering addObject:_hyperspace];
+    }
+    [_hum stop];
     _stars.birthRate = 0;
-    [UIView animateWithDuration:0.25 animations:^{
+    [UIView animateWithDuration:0.4 animations:^{
         self->_list.alpha = 0;
         [self.view viewWithTag:100].alpha = 0;
         [self.view viewWithTag:101].alpha = 0;
     }];
 
-    // Streaks from the centre outwards, stretching longer and faster
+    // Deep space turns blue as the jump builds
+    UIView* tint = [[UIView alloc] initWithFrame:b];
+    tint.backgroundColor = [UIColor colorWithRed:0.03 green:0.1 blue:0.35 alpha:1];
+    tint.alpha = 0;
+    [self.view insertSubview:tint atIndex:0];
+    [UIView animateWithDuration:kJumpFlash - 0.6 delay:0.6 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        tint.alpha = 0.9;
+    } completion:nil];
+
+    // Star trails: points that stretch slowly at first, then streak past
     CALayer* streaks = [CALayer layer];
     streaks.frame = b;
     [self.view.layer addSublayer:streaks];
     CGFloat maxR = hypot(b.size.width, b.size.height) / 2;
-    for (int i = 0; i < 140; i++) {
+    double total = kJumpFlash + 0.1;
+    NSArray* times = @[ @0.0, @(kJumpBuild / total), @1.0 ];
+    for (int i = 0; i < 180; i++) {
         double ang = (double)arc4random_uniform(10000) / 10000.0 * 2 * M_PI;
-        CGFloat r0 = 20 + arc4random_uniform((uint32_t)(maxR * 0.5));
+        CGFloat r0 = 15 + arc4random_uniform((uint32_t)(maxR * 0.9));
+        CGFloat bright = 0.75 + arc4random_uniform(25) / 100.0;
         CALayer* s = [CALayer layer];
         s.anchorPoint = CGPointMake(0, 0.5);
-        s.bounds = CGRectMake(0, 0, 4, 1.6);
-        s.backgroundColor = [UIColor colorWithRed:0.85 green:0.93 blue:1 alpha:1].CGColor;
+        s.bounds = CGRectMake(0, 0, 2, 1.6);
+        s.backgroundColor = [UIColor colorWithRed:0.75 * bright green:0.88 * bright blue:1.0 alpha:1].CGColor;
+        s.shadowColor = [UIColor colorWithRed:0.4 green:0.65 blue:1 alpha:1].CGColor;
+        s.shadowRadius = 2;
+        s.shadowOpacity = 0.9;
+        s.shadowOffset = CGSizeZero;
         s.position = CGPointMake(c.x + cos(ang) * r0, c.y + sin(ang) * r0);
         s.transform = CATransform3DMakeRotation(ang, 0, 0, 1);
         [streaks addSublayer:s];
 
-        CGFloat dur = 0.9;
-        CABasicAnimation* len = [CABasicAnimation animationWithKeyPath:@"bounds.size.width"];
-        len.fromValue = @4;
-        len.toValue = @(maxR * 1.4);
-        CABasicAnimation* pos = [CABasicAnimation animationWithKeyPath:@"position"];
-        pos.fromValue = [NSValue valueWithCGPoint:s.position];
-        pos.toValue = [NSValue valueWithCGPoint:CGPointMake(c.x + cos(ang) * (r0 + maxR), c.y + sin(ang) * (r0 + maxR))];
+        CGFloat rBuild = r0 * 1.15;
+        CGFloat rEnd = r0 + maxR * 1.3;
+        CAKeyframeAnimation* len = [CAKeyframeAnimation animationWithKeyPath:@"bounds.size.width"];
+        len.values = @[ @2, @(r0 * 0.35 + 6), @(maxR * 1.6) ];
+        len.keyTimes = times;
+        CAKeyframeAnimation* pos = [CAKeyframeAnimation animationWithKeyPath:@"position"];
+        pos.values = @[ [NSValue valueWithCGPoint:s.position],
+                        [NSValue valueWithCGPoint:CGPointMake(c.x + cos(ang) * rBuild, c.y + sin(ang) * rBuild)],
+                        [NSValue valueWithCGPoint:CGPointMake(c.x + cos(ang) * rEnd, c.y + sin(ang) * rEnd)] ];
+        pos.keyTimes = times;
+        CAMediaTimingFunction* slow = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+        CAMediaTimingFunction* surge = [CAMediaTimingFunction functionWithControlPoints:0.8 :0 :1 :1];
+        len.timingFunctions = @[ slow, surge ];
+        pos.timingFunctions = @[ slow, surge ];
         CAAnimationGroup* g = [CAAnimationGroup animation];
         g.animations = @[ len, pos ];
-        g.duration = dur;
-        g.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.7 :0 :1 :1];
+        g.duration = total;
         g.fillMode = kCAFillModeForwards;
         g.removedOnCompletion = NO;
         [s addAnimation:g forKey:@"jump"];
     }
 
+    // The blue-white flash at the surge's peak, then the game
     UIView* flash = [[UIView alloc] initWithFrame:b];
-    flash.backgroundColor = UIColor.whiteColor;
+    flash.backgroundColor = [UIColor colorWithRed:0.82 green:0.9 blue:1 alpha:1];
     flash.alpha = 0;
     [self.view addSubview:flash];
-    [UIView animateWithDuration:0.25 delay:0.75 options:0 animations:^{
+    [UIView animateWithDuration:0.3 delay:kJumpFlash - 0.3 options:UIViewAnimationOptionCurveEaseIn animations:^{
         flash.alpha = 1;
-    } completion:^(BOOL done) {
+    } completion:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kJumpDone * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         self.chosenId = self.games[self.selected].id;
-    }];
+    });
 }
 
 - (void)rowTapped:(UITapGestureRecognizer*)g
@@ -380,7 +506,7 @@ static NSData* iosLauncher_HumSound(void)
     if (self.busy) return;
     if (index != self.selected) {
         [self moveTo:index];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self choose];
         });
     } else {
@@ -416,6 +542,7 @@ static NSData* iosLauncher_HumSound(void)
     _padLink = nil;
     [_zap stop];
     [_hum stop];
+    // (_hyperspace plays on: iosLauncher_lingering keeps it)
 }
 
 @end

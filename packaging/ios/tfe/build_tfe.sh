@@ -56,6 +56,9 @@ if [ ! -f "$P/lib/libSDL2_image.a" ]; then
     cmake --build build/device/SDL2_image
     cmake --install build/device/SDL2_image
 fi
+# Its CMake config asks for system libjpeg/libpng even with the stb backend
+# (they're built in, so there's nothing to find on iOS): drop those lookups.
+sed -i '' -e 's/find_dependency(JPEG)//' -e 's/find_dependency(PNG)//' "$P/lib/cmake/SDL2_image/SDL2_imageConfig.cmake"
 
 cmake -S TheForceEngine -B build/device/tfe -G Ninja --toolchain "$TC" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$P" -DCMAKE_FIND_ROOT_PATH="$P" \
