@@ -93,10 +93,10 @@ index ebb5e72..4f0284d 100644
 +set(CMAKE_ASM_FLAGS_INIT "-arch arm64")
 diff --git a/shared/ios/jkios_engine.cpp b/shared/ios/jkios_engine.cpp
 new file mode 100644
-index 0000000..5d569d6
+index 0000000..b01b4ae
 --- /dev/null
 +++ b/shared/ios/jkios_engine.cpp
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,59 @@
 +// JKiOS: this engine as a dylib in the JKiOS app (Jedi Outcast or Jedi
 +// Academy). JKiOS's game picker (OpenJKDF2's Platform/iOS/iosApp.m) loads it
 +// and calls jkios_engine_run, which runs OpenJK's main (sys_main.cpp, which
@@ -106,7 +106,35 @@ index 0000000..5d569d6
 +#if defined(JKIOS_DATA_SUBDIR)
 +
 +#include <SDL.h>
++#include <dirent.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
 +extern "C" int SDL_main(int argc, char *argv[]); // sys_main.cpp's main
++
++// iOS file names are case-sensitive: a "JA" or "Base" folder made in the
++// Files app wouldn't be found. Give a folder whose name differs only in
++// case the name the game looks for.
++static void jkios_fix_case(const char *parent, const char *name)
++{
++	char want[1024], have[1024];
++	snprintf(want, sizeof want, "%s/%s", parent, name);
++	DIR *dir = opendir(parent);
++	if (!dir)
++		return;
++	struct dirent *entry;
++	while ((entry = readdir(dir)) != NULL) {
++		if (strcasecmp(entry->d_name, name) == 0) {
++			if (strcmp(entry->d_name, name) != 0) {
++				snprintf(have, sizeof have, "%s/%s", parent, entry->d_name);
++				rename(have, want);
++			}
++			break;
++		}
++	}
++	closedir(dir);
++}
 +
 +// Called by JKiOS's game picker, inside the app that is already running
 +// (UIKit started by OpenJKDF2's SDL3, which has not initialised anything
@@ -115,11 +143,185 @@ index 0000000..5d569d6
 +// itself (SDL_UIKitWaitForWindowScene, sdl2-uiscene.patch).
 +extern "C" __attribute__((visibility("default"))) int jkios_engine_run(int argc, char *argv[])
 +{
++	const char *home = getenv("HOME");
++	if (home) {
++		char docs[1024], game[1024];
++		snprintf(docs, sizeof docs, "%s/Documents", home);
++		snprintf(game, sizeof game, "%s/%s", docs, JKIOS_DATA_SUBDIR);
++		jkios_fix_case(docs, JKIOS_DATA_SUBDIR);
++		jkios_fix_case(game, "base");
++	}
 +	SDL_SetMainReady();
 +	return SDL_main(argc, argv);
 +}
 +
 +#endif // JKIOS_DATA_SUBDIR
+diff --git a/shared/sdl/sdl_input.cpp b/shared/sdl/sdl_input.cpp
+index ce05d84..864cb65 100644
+--- a/shared/sdl/sdl_input.cpp
++++ b/shared/sdl/sdl_input.cpp
+@@ -1163,10 +1163,161 @@ static void IN_JoyMove( void )
+ }
+ 
+ 
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++/*
++===============
++JKiOS: game controllers (MFi, Xbox, PlayStation, GameSir and the like)
++
++In menus either stick moves the cursor, A clicks, B backs out and the
++d-pad gives the arrow keys. In play the left stick moves, the right stick
++looks (as the mouse would) and the buttons are keys JOY1..JOY21, bound
++once to a default layout (rebind them in Controls like any key).
++===============
++*/
++static SDL_GameController *ios_pad;
++static int ios_padSent[SDL_CONTROLLER_BUTTON_MAX + 6]; // key sent per button, 0 = up
++static float ios_padRemX, ios_padRemY;
++static int ios_padScanWait;
++
++#define IOS_PAD_LT  (SDL_CONTROLLER_BUTTON_MAX + 0)
++#define IOS_PAD_RT  (SDL_CONTROLLER_BUTTON_MAX + 1)
++#define IOS_PAD_LUP (SDL_CONTROLLER_BUTTON_MAX + 2) // left stick as keys, in play
++
++static void IOS_PadBinds( void )
++{
++	cvar_t *done = Cvar_Get( "jkios_padbinds", "0", CVAR_ARCHIVE );
++	if ( done->integer )
++		return;
++	Cbuf_AddText(
++		"bind JOY18 +forward\n bind JOY19 +back\n bind JOY20 +moveleft\n bind JOY21 +moveright\n"
++		"bind JOY17 +attack\n bind JOY16 +altattack\n"
++		"bind JOY1 +moveup\n bind JOY2 +movedown\n bind JOY3 +use\n bind JOY4 saberAttackCycle\n"
++		"bind JOY5 datapad\n bind JOY8 +speed\n bind JOY9 invuse\n"
++		"bind JOY10 +useforce\n bind JOY11 weapnext\n"
++		"bind JOY12 forcenext\n bind JOY13 forceprev\n bind JOY14 invprev\n bind JOY15 invnext\n" );
++	Cvar_Set( "jkios_padbinds", "1" );
++}
++
++static void IOS_PadKey( int slot, qboolean down, int key )
++{
++	if ( down && !ios_padSent[slot] ) {
++		ios_padSent[slot] = key;
++		Sys_QueEvent( 0, SE_KEY, key, qtrue, 0, NULL );
++	} else if ( !down && ios_padSent[slot] ) {
++		Sys_QueEvent( 0, SE_KEY, ios_padSent[slot], qfalse, 0, NULL );
++		ios_padSent[slot] = 0;
++	}
++}
++
++static void IOS_PadRelease( void )
++{
++	for ( int i = 0; i < (int)ARRAY_LEN( ios_padSent ); i++ )
++		IOS_PadKey( i, qfalse, 0 );
++}
++
++static void IOS_PadFrame( void )
++{
++	if ( !SDL_WasInit( SDL_INIT_GAMECONTROLLER ) )
++		SDL_InitSubSystem( SDL_INIT_GAMECONTROLLER );
++	SDL_GameControllerUpdate();
++
++	if ( ios_pad && !SDL_GameControllerGetAttached( ios_pad ) ) {
++		IOS_PadRelease();
++		SDL_GameControllerClose( ios_pad );
++		ios_pad = NULL;
++	}
++	if ( !ios_pad ) {
++		if ( ios_padScanWait-- > 0 )
++			return;
++		ios_padScanWait = 30;
++		for ( int i = 0; i < SDL_NumJoysticks(); i++ ) {
++			if ( SDL_IsGameController( i ) && ( ios_pad = SDL_GameControllerOpen( i ) ) != NULL ) {
++				Com_Printf( "Controller: %s\n", SDL_GameControllerName( ios_pad ) );
++				IOS_PadBinds();
++				break;
++			}
++		}
++		if ( !ios_pad )
++			return;
++	}
++
++	const qboolean menu = (qboolean)( ( Key_GetCatcher() & KEYCATCH_UI ) || cls.state != CA_ACTIVE );
++	const float dt = cls.frametime > 0 ? cls.frametime / 1000.0f : 0.016f;
++
++	// Buttons
++	for ( int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++ ) {
++		const qboolean down = (qboolean)( SDL_GameControllerGetButton( ios_pad, (SDL_GameControllerButton)b ) != 0 );
++		int key = A_JOY1 + b; // JOY1..JOY15 in play
++		if ( b == SDL_CONTROLLER_BUTTON_START ) key = A_ESCAPE;
++		else if ( b > SDL_CONTROLLER_BUTTON_DPAD_RIGHT ) continue;
++		else if ( menu ) {
++			switch ( b ) {
++			case SDL_CONTROLLER_BUTTON_A: key = A_MOUSE1; break;
++			case SDL_CONTROLLER_BUTTON_B: key = A_ESCAPE; break;
++			case SDL_CONTROLLER_BUTTON_DPAD_UP: key = A_CURSOR_UP; break;
++			case SDL_CONTROLLER_BUTTON_DPAD_DOWN: key = A_CURSOR_DOWN; break;
++			case SDL_CONTROLLER_BUTTON_DPAD_LEFT: key = A_CURSOR_LEFT; break;
++			case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: key = A_CURSOR_RIGHT; break;
++			case SDL_CONTROLLER_BUTTON_X: key = A_ENTER; break;
++			default: break;
++			}
++		}
++		IOS_PadKey( b, down, key );
++	}
++
++	// Triggers
++	const int lt = SDL_GameControllerGetAxis( ios_pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT );
++	const int rt = SDL_GameControllerGetAxis( ios_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT );
++	IOS_PadKey( IOS_PAD_LT, (qboolean)( lt > 12000 ), menu ? A_MOUSE2 : A_JOY16 );
++	IOS_PadKey( IOS_PAD_RT, (qboolean)( rt > 12000 ), menu ? A_MOUSE1 : A_JOY17 );
++
++	// Sticks
++	float lx = SDL_GameControllerGetAxis( ios_pad, SDL_CONTROLLER_AXIS_LEFTX ) / 32767.0f;
++	float ly = SDL_GameControllerGetAxis( ios_pad, SDL_CONTROLLER_AXIS_LEFTY ) / 32767.0f;
++	float rx = SDL_GameControllerGetAxis( ios_pad, SDL_CONTROLLER_AXIS_RIGHTX ) / 32767.0f;
++	float ry = SDL_GameControllerGetAxis( ios_pad, SDL_CONTROLLER_AXIS_RIGHTY ) / 32767.0f;
++	const float dead = 0.18f;
++	if ( fabsf( rx ) < dead ) rx = 0;
++	if ( fabsf( ry ) < dead ) ry = 0;
++
++	float mx, my;
++	if ( menu ) {
++		// Either stick moves the cursor; movement keys stay up
++		for ( int i = 0; i < 4; i++ )
++			IOS_PadKey( IOS_PAD_LUP + i, qfalse, 0 );
++		float cx = fabsf( lx ) > dead ? lx : rx;
++		float cy = fabsf( ly ) > dead ? ly : ry;
++		if ( fabsf( cx ) < dead ) cx = 0;
++		if ( fabsf( cy ) < dead ) cy = 0;
++		mx = cx * fabsf( cx ) * 700.0f * dt;
++		my = cy * fabsf( cy ) * 700.0f * dt;
++	} else {
++		IOS_PadKey( IOS_PAD_LUP + 0, (qboolean)( ly < -0.35f ), A_JOY18 );
++		IOS_PadKey( IOS_PAD_LUP + 1, (qboolean)( ly > 0.35f ), A_JOY19 );
++		IOS_PadKey( IOS_PAD_LUP + 2, (qboolean)( lx < -0.35f ), A_JOY20 );
++		IOS_PadKey( IOS_PAD_LUP + 3, (qboolean)( lx > 0.35f ), A_JOY21 );
++		// Right stick looks: a curve for fine aim, ~180 deg/s at full
++		// tilt with the default sensitivity
++		mx = rx * fabsf( rx ) * 1600.0f * dt;
++		my = ry * fabsf( ry ) * 1100.0f * dt;
++	}
++	mx += ios_padRemX;
++	my += ios_padRemY;
++	const int ix = (int)mx, iy = (int)my;
++	ios_padRemX = mx - ix;
++	ios_padRemY = my - iy;
++	if ( ix || iy )
++		Sys_QueEvent( 0, SE_MOUSE, ix, iy, 0, NULL );
++}
++#endif
++
+ void IN_Frame (void) {
+ 	qboolean loading;
+ 
+ 	IN_JoyMove( );
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	IOS_PadFrame( );
++#endif
+ 
+ 	// If not DISCONNECTED (main menu) or ACTIVE (in game), we're loading
+ 	loading = (qboolean)( cls.state != CA_DISCONNECTED && cls.state != CA_ACTIVE );
 diff --git a/shared/sys/sys_main.cpp b/shared/sys/sys_main.cpp
 index 5ccd4ca..90d259e 100644
 --- a/shared/sys/sys_main.cpp
