@@ -89,18 +89,21 @@ index 1fbcc55..fa1e324 100644
  		if (isMacOS && gl_maj >= 4) {
  			m_supportFlags = CAP_PBO | CAP_VBO | CAP_FBO | CAP_UBO | CAP_NON_POW_2 | CAP_TEXTURE_ARRAY;
 diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
-index 0f7689f..fef03d6 100644
+index 0f7689f..7c0a54a 100644
 --- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
 +++ b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
-@@ -16,6 +16,7 @@
+@@ -16,6 +16,10 @@
  #include "screenCapture.h"
  #include <SDL.h>
  #include "gl.h"
++#ifdef TFE_IOS
++#include <dlfcn.h>
++#endif
 +
  #include <stdio.h>
  #include <assert.h>
  #include <algorithm>
-@@ -180,6 +181,35 @@ namespace TFE_RenderBackend
+@@ -180,6 +184,49 @@ namespace TFE_RenderBackend
  		return (SDL_GetWindowFlags(s_window) & SDL_WINDOW_MINIMIZED) != 0;
  	}
  
@@ -118,10 +121,24 @@ index 0f7689f..fef03d6 100644
 +	{
 +		glad_glFramebufferTexture2D(target, attachment, GL_TEXTURE_2D, texture, level);
 +	}
++	// JKiOS: GL entry points straight from Apple's OpenGLES framework.
++	// SDL_GL_GetProcAddress on UIKit is dlsym(RTLD_DEFAULT, ...), a search of
++	// every loaded image; inside LiveContainer that was slow (~5 s for glad's
++	// list) and gave glad nothing it could use.
++	static void* s_iosGLES = nullptr;
++	static GLADapiproc iosGetProc(const char* name)
++	{
++		if (!s_iosGLES)
++		{
++			s_iosGLES = dlopen("/System/Library/Frameworks/OpenGLES.framework/OpenGLES", RTLD_LAZY | RTLD_GLOBAL);
++			if (!s_iosGLES) { TFE_System::logWrite(LOG_ERROR, "RenderBackend", "dlopen OpenGLES: %s", dlerror()); return nullptr; }
++		}
++		return (GLADapiproc)dlsym(s_iosGLES, name);
++	}
 +	static void iosFixupGL()
 +	{
-+		s_iosClearDepthf = (PFNGLCLEARDEPTHFPROC)SDL_GL_GetProcAddress("glClearDepthf");
-+		s_iosDepthRangef = (PFNGLDEPTHRANGEFPROC)SDL_GL_GetProcAddress("glDepthRangef");
++		s_iosClearDepthf = (PFNGLCLEARDEPTHFPROC)iosGetProc("glClearDepthf");
++		s_iosDepthRangef = (PFNGLDEPTHRANGEFPROC)iosGetProc("glDepthRangef");
 +		if (!glad_glClearDepth)   { glad_glClearDepth = ios_glClearDepth; }
 +		if (!glad_glDepthRange)   { glad_glDepthRange = ios_glDepthRange; }
 +		if (!glad_glPolygonMode)  { glad_glPolygonMode = ios_glPolygonMode; }
@@ -136,7 +153,7 @@ index 0f7689f..fef03d6 100644
  	SDL_Window* createWindow(const WindowState& state)
  	{
  		u32 windowFlags = SDL_WINDOW_OPENGL;
-@@ -210,6 +240,13 @@ namespace TFE_RenderBackend
+@@ -210,6 +257,13 @@ namespace TFE_RenderBackend
  
  		SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, true);
  
@@ -150,7 +167,28 @@ index 0f7689f..fef03d6 100644
  		if (s_isMacOS) {
  			// macOS specific OpenGL context setup
  			SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-@@ -244,6 +281,9 @@ namespace TFE_RenderBackend
+@@ -235,15 +289,29 @@ namespace TFE_RenderBackend
+ 			return nullptr;
+ 		}
+ 
++#ifdef TFE_IOS
++		SDL_GL_MakeCurrent(window, context);
++		int glver = gladLoadGL(iosGetProc);
++		{
++			GLADapiproc getString = iosGetProc("glGetString");
++			const char* ver = getString ? (const char*)((PFNGLGETSTRINGPROC)getString)(GL_VERSION) : nullptr;
++			TFE_System::logWrite(LOG_MSG, "RenderBackend", "iOS GL: glGetString %s, GL_VERSION \"%s\", current context %s, glad %d",
++				getString ? "found" : "MISSING", ver ? ver : "(null)", SDL_GL_GetCurrentContext() ? "yes" : "NO", glver);
++		}
++#else
+ 		int glver = gladLoadGL((GLADloadfunc)SDL_GL_GetProcAddress);
++#endif
+ 		if (glver == 0)
+ 		{
+-			TFE_System::logWrite(LOG_ERROR, "RenderBackend", "cannot initialize GLAD");
++			TFE_System::logWrite(LOG_ERROR, "RenderBackend", "cannot initialize GLAD (%s)", SDL_GetError());
+ 			SDL_GL_DeleteContext(context);
+ 			SDL_DestroyWindow(window);
  			return nullptr;
  		}
  
