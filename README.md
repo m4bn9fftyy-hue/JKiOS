@@ -57,11 +57,15 @@ Copy the files from your own PC install into the app's folder (the Files app, Fi
 
 The files must sit directly in those folders, not nested one level deeper (`df/DARK.GOB`, not `df/df/DARK.GOB`). For Dark Forces II and Mysteries of the Sith the folder name doesn't matter: if `jk1` or `mots` isn't there, the app looks through your folders for the game.
 
+## Status
+
+Testing has begun on an iPhone with a DualShock 4-style controller. All five games launch and start a level, and the controller works in play and in the menus. No full playthrough of any game has been attempted yet, so expect bugs.
+
 ## Controls
 
 - **Dark Forces II and Mysteries of the Sith:** touch controls, or a controller. See the [setup guide](docs/ios/README.md).
 - **Jedi Outcast and Jedi Academy:** controller (added for this app).
-- **Dark Forces:** controller, with The Force Engine's built-in layout. **Options** = Esc (game menu, skips cutscenes), **Share** = Enter, and a tap on the screen moves to the next cutscene scene.
+- **Dark Forces:** controller, with The Force Engine's built-in layout (R2 fire, L2 secondary fire). In the game's menus the left stick moves the pointer and Cross/A clicks. **Options** = Esc (game menu, skips cutscenes), **Share** = Enter. A tap on the screen moves to the next cutscene scene, and the on-screen keyboard comes up for the agent name.
 
 ## How it works
 
