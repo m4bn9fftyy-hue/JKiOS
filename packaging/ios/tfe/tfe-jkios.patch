@@ -457,6 +457,67 @@ index b1095aa..1cc5a4d 100644
  	
  	s_uiScale = uiScale;
  
+diff --git a/TheForceEngine/jkios_engine.cpp b/TheForceEngine/jkios_engine.cpp
+new file mode 100644
+index 0000000..e48c5ce
+--- /dev/null
++++ b/TheForceEngine/jkios_engine.cpp
+@@ -0,0 +1,55 @@
++// JKiOS: The Force Engine (Dark Forces) as a dylib in the JKiOS app.
++// JKiOS's game picker (OpenJKDF2's src/Platform/iOS/iosApp.m) loads it and
++// calls jkios_engine_run, which runs TFE's main (main.cpp, renamed SDL_main
++// by SDL_main.h) in the same process.
++//
++// Data: Files > JKiOS > df holds the game (DARK.GOB and the other files of a
++// Dark Forces or Dark Forces Remaster install); TFE's own settings, saves and
++// logs go in df/tfe (TFE_DATA_HOME). TFE's support files (Shaders, Fonts,
++// UI_Images, ...) are in the app bundle, next to its executable.
++#ifdef TFE_IOS
++
++#include <SDL.h>
++#include <stdlib.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++extern "C" int SDL_main(int argc, char* argv[]); // main.cpp's main
++
++extern "C" __attribute__((visibility("default"))) int jkios_engine_run(int argc, char* argv[])
++{
++	const char* home = getenv("HOME");
++	static char dataDir[1024], tfeDir[1024], programDir[1024], logPath[1100];
++	snprintf(dataDir, sizeof(dataDir), "%s/Documents/df/", home ? home : ".");
++	snprintf(tfeDir, sizeof(tfeDir), "%s/Documents/df/tfe", home ? home : ".");
++	setenv("JKIOS_DF_DATA", dataDir, 1);
++	setenv("TFE_DATA_HOME", tfeDir, 1);
++
++	// TFE's support files (UI_Text, Shaders, Fonts...) are in the app bundle:
++	// the folder of argv[0], which the launcher sets to the app's executable.
++	snprintf(programDir, sizeof(programDir), "%s", (argc > 0 && argv[0]) ? argv[0] : ".");
++	char* slash = strrchr(programDir, '/');
++	if (slash) *slash = 0;
++	setenv("JKIOS_TFE_PROGRAM", programDir, 1);
++
++	// A startup failure makes TFE return quietly: keep its console output
++	// (and this boot record) in Documents/df/tfe/jkios_tfe_boot.txt.
++	mkdir(dataDir, 0755);
++	mkdir(tfeDir, 0755);
++	snprintf(logPath, sizeof(logPath), "%s/jkios_tfe_boot.txt", tfeDir);
++	if (freopen(logPath, "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
++	dup2(fileno(stdout), fileno(stderr));
++	printf("JKiOS: starting The Force Engine\n  data: %s\n  settings/logs: %s\n  program: %s\n",
++		dataDir, tfeDir, programDir);
++	fflush(stdout);
++
++	SDL_SetMainReady();
++	int code = SDL_main(argc, argv);
++	printf("JKiOS: The Force Engine returned %d\n", code);
++	fflush(stdout);
++	return code;
++}
++
++#endif // TFE_IOS
 diff --git a/TheForceEngine/main.cpp b/TheForceEngine/main.cpp
 index e3441ff..6b931a9 100644
 --- a/TheForceEngine/main.cpp
