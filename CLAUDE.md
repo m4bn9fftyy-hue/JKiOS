@@ -4,7 +4,8 @@ An unofficial iPhone/iPad build of OpenJKDF2 (Jedi Knight: Dark Forces II), with
 touch controls. The owner plays it on an iPhone, isn't a programmer, and reads
 everything on a phone.
 
-- **Build branch:** `claude/openjkdf2-ios-build-2gcr9s` (the default branch). Test
+- **Build branch:** `main` (the default branch; the older
+  `claude/openjkdf2-ios-build-2gcr9s` is left behind and no longer updated). Test
   builds are pushed to `test`. Links to files in the repo use `HEAD`, not a branch
   name, so they keep working.
 - **iOS code:** `src/Platform/iOS/` (`iosTouch.m` overlay, `iosSafeArea.c` HUD
