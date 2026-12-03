@@ -371,6 +371,76 @@ index a0b5a27..c8d7eba 100644
  		}
  		else if (strcasecmp("colorMode", key) == 0)
  		{
+diff --git a/TheForceEngine/TFE_Ui/imGUI/imgui_impl_sdl2.cpp b/TheForceEngine/TFE_Ui/imGUI/imgui_impl_sdl2.cpp
+index 15db0a8..9d9c994 100644
+--- a/TheForceEngine/TFE_Ui/imGUI/imgui_impl_sdl2.cpp
++++ b/TheForceEngine/TFE_Ui/imGUI/imgui_impl_sdl2.cpp
+@@ -89,6 +89,10 @@
+ #pragma clang diagnostic ignored "-Wimplicit-int-float-conversion"  // warning: implicit conversion from 'xxx' to 'float' may lose precision
+ #endif
+ 
++#ifdef TFE_IOS
++static float s_iosPixelScale = 1.0f; // JKiOS: drawable pixels per point
++#endif
++
+ // SDL
+ #include <SDL.h>
+ #include <SDL_syswm.h>
+@@ -322,6 +326,10 @@ bool ImGui_ImplSDL2_ProcessEvent(const SDL_Event* event)
+         case SDL_MOUSEMOTION:
+         {
+             ImVec2 mouse_pos((float)event->motion.x, (float)event->motion.y);
++#ifdef TFE_IOS
++            // JKiOS: the UI is laid out in drawable pixels; SDL reports points.
++            mouse_pos.x *= s_iosPixelScale; mouse_pos.y *= s_iosPixelScale;
++#endif
+             io.AddMouseSourceEvent(event->motion.which == SDL_TOUCH_MOUSEID ? ImGuiMouseSource_TouchScreen : ImGuiMouseSource_Mouse);
+             io.AddMousePosEvent(mouse_pos.x, mouse_pos.y);
+             return true;
+@@ -574,7 +582,11 @@ static void ImGui_ImplSDL2_UpdateMouseData()
+     {
+         // (Optional) Set OS mouse position from Dear ImGui if requested (rarely used, only when ImGuiConfigFlags_NavEnableSetMousePos is enabled by user)
+         if (io.WantSetMousePos)
++#ifdef TFE_IOS
++            SDL_WarpMouseInWindow(bd->Window, (int)(io.MousePos.x / s_iosPixelScale), (int)(io.MousePos.y / s_iosPixelScale));
++#else
+             SDL_WarpMouseInWindow(bd->Window, (int)io.MousePos.x, (int)io.MousePos.y);
++#endif
+ 
+         // (Optional) Fallback to provide mouse position when focused (SDL_MOUSEMOTION already provides this when hovered or captured)
+         if (bd->MouseCanUseGlobalState && bd->MouseButtonsDown == 0)
+@@ -582,7 +594,11 @@ static void ImGui_ImplSDL2_UpdateMouseData()
+             int window_x, window_y, mouse_x_global, mouse_y_global;
+             SDL_GetGlobalMouseState(&mouse_x_global, &mouse_y_global);
+             SDL_GetWindowPosition(bd->Window, &window_x, &window_y);
++#ifdef TFE_IOS
++            io.AddMousePosEvent((float)(mouse_x_global - window_x) * s_iosPixelScale, (float)(mouse_y_global - window_y) * s_iosPixelScale);
++#else
+             io.AddMousePosEvent((float)(mouse_x_global - window_x), (float)(mouse_y_global - window_y));
++#endif
+         }
+     }
+ }
+@@ -734,9 +750,19 @@ void ImGui_ImplSDL2_NewFrame()
+         SDL_GetRendererOutputSize(bd->Renderer, &display_w, &display_h);
+     else
+         SDL_GL_GetDrawableSize(bd->Window, &display_w, &display_h);
++#ifdef TFE_IOS
++    // JKiOS: TFE lays out its UI in drawable pixels (the window size on
++    // desktop), but iOS windows are sized in points. Use pixels throughout.
++    if (w > 0 && display_w > 0)
++        s_iosPixelScale = (float)display_w / w;
++    w = display_w; h = display_h;
++    io.DisplaySize = ImVec2((float)w, (float)h);
++    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
++#else
+     io.DisplaySize = ImVec2((float)w, (float)h);
+     if (w > 0 && h > 0)
+         io.DisplayFramebufferScale = ImVec2((float)display_w / w, (float)display_h / h);
++#endif
+ 
+     // Setup time step (we don't use SDL_GetTicks() because it is using millisecond resolution)
+     // (Accept SDL_GetPerformanceCounter() not returning a monotonically increasing value. Happens in VMs and Emscripten, see #6189, #6114, #3644)
 diff --git a/TheForceEngine/TFE_Ui/ui.cpp b/TheForceEngine/TFE_Ui/ui.cpp
 index b1095aa..1cc5a4d 100644
 --- a/TheForceEngine/TFE_Ui/ui.cpp
@@ -387,67 +457,6 @@ index b1095aa..1cc5a4d 100644
  	
  	s_uiScale = uiScale;
  
-diff --git a/TheForceEngine/jkios_engine.cpp b/TheForceEngine/jkios_engine.cpp
-new file mode 100644
-index 0000000..e48c5ce
---- /dev/null
-+++ b/TheForceEngine/jkios_engine.cpp
-@@ -0,0 +1,55 @@
-+// JKiOS: The Force Engine (Dark Forces) as a dylib in the JKiOS app.
-+// JKiOS's game picker (OpenJKDF2's src/Platform/iOS/iosApp.m) loads it and
-+// calls jkios_engine_run, which runs TFE's main (main.cpp, renamed SDL_main
-+// by SDL_main.h) in the same process.
-+//
-+// Data: Files > JKiOS > df holds the game (DARK.GOB and the other files of a
-+// Dark Forces or Dark Forces Remaster install); TFE's own settings, saves and
-+// logs go in df/tfe (TFE_DATA_HOME). TFE's support files (Shaders, Fonts,
-+// UI_Images, ...) are in the app bundle, next to its executable.
-+#ifdef TFE_IOS
-+
-+#include <SDL.h>
-+#include <stdlib.h>
-+#include <stdio.h>
-+#include <string.h>
-+#include <sys/stat.h>
-+#include <unistd.h>
-+
-+extern "C" int SDL_main(int argc, char* argv[]); // main.cpp's main
-+
-+extern "C" __attribute__((visibility("default"))) int jkios_engine_run(int argc, char* argv[])
-+{
-+	const char* home = getenv("HOME");
-+	static char dataDir[1024], tfeDir[1024], programDir[1024], logPath[1100];
-+	snprintf(dataDir, sizeof(dataDir), "%s/Documents/df/", home ? home : ".");
-+	snprintf(tfeDir, sizeof(tfeDir), "%s/Documents/df/tfe", home ? home : ".");
-+	setenv("JKIOS_DF_DATA", dataDir, 1);
-+	setenv("TFE_DATA_HOME", tfeDir, 1);
-+
-+	// TFE's support files (UI_Text, Shaders, Fonts...) are in the app bundle:
-+	// the folder of argv[0], which the launcher sets to the app's executable.
-+	snprintf(programDir, sizeof(programDir), "%s", (argc > 0 && argv[0]) ? argv[0] : ".");
-+	char* slash = strrchr(programDir, '/');
-+	if (slash) *slash = 0;
-+	setenv("JKIOS_TFE_PROGRAM", programDir, 1);
-+
-+	// A startup failure makes TFE return quietly: keep its console output
-+	// (and this boot record) in Documents/df/tfe/jkios_tfe_boot.txt.
-+	mkdir(dataDir, 0755);
-+	mkdir(tfeDir, 0755);
-+	snprintf(logPath, sizeof(logPath), "%s/jkios_tfe_boot.txt", tfeDir);
-+	if (freopen(logPath, "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
-+	dup2(fileno(stdout), fileno(stderr));
-+	printf("JKiOS: starting The Force Engine\n  data: %s\n  settings/logs: %s\n  program: %s\n",
-+		dataDir, tfeDir, programDir);
-+	fflush(stdout);
-+
-+	SDL_SetMainReady();
-+	int code = SDL_main(argc, argv);
-+	printf("JKiOS: The Force Engine returned %d\n", code);
-+	fflush(stdout);
-+	return code;
-+}
-+
-+#endif // TFE_IOS
 diff --git a/TheForceEngine/main.cpp b/TheForceEngine/main.cpp
 index e3441ff..6b931a9 100644
 --- a/TheForceEngine/main.cpp
