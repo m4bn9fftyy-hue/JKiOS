@@ -100,7 +100,18 @@ static int iosApp_RunEngine(NSString* engine, const char* label)
     // executable, from argv[0]
     NSString* exe = [[NSBundle mainBundle] executablePath];
     char* argv[2] = { strdup([exe fileSystemRepresentation]), NULL };
-    return run(1, argv);
+    int code = run(1, argv);
+    if (code != 0) {
+        // An engine that stops at startup returns quietly; say so instead of
+        // just closing the app.
+        char msg[512];
+        SDL_snprintf(msg, sizeof(msg), "%s stopped (code %d).%s", label, code,
+                     [engine isEqualToString:@"tfe"]
+                         ? " Details: Files > JKiOS > df > tfe > jkios_tfe_boot.txt and the_force_engine_log.txt."
+                         : "");
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "JKiOS", msg, NULL);
+    }
+    return code;
 }
 
 void iosApp_ChooseGame(void)

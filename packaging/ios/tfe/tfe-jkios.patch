@@ -37,6 +37,37 @@ index 335e29b..ff94d82 100644
  		set(THREADS_PREFER_PTHREAD_FLAG ON)
  		find_package(Threads REQUIRED)
  		find_package(PkgConfig REQUIRED)
+diff --git a/TheForceEngine/TFE_FileSystem/paths-posix.cpp b/TheForceEngine/TFE_FileSystem/paths-posix.cpp
+index d39c337..45c43d2 100644
+--- a/TheForceEngine/TFE_FileSystem/paths-posix.cpp
++++ b/TheForceEngine/TFE_FileSystem/paths-posix.cpp
+@@ -183,7 +183,15 @@ namespace TFE_Paths
+ 	{
+ 		char p[TFE_MAX_PATH];
+ 		memset(p, 0, TFE_MAX_PATH);
+-#ifdef __APPLE__
++#ifdef TFE_IOS
++		// JKiOS: the app bundle, from the launcher. Inside LiveContainer the
++		// process's executable is LiveContainer's, not this app's, so
++		// _NSGetExecutablePath would point at the wrong bundle.
++		if (getenv("JKIOS_TFE_PROGRAM"))
++			snprintf(p, TFE_MAX_PATH, "%s", getenv("JKIOS_TFE_PROGRAM"));
++		else
++			FileUtil::getExecutionDirectory(p);
++#elif defined(__APPLE__)
+ 		FileUtil::getExecutionDirectory(p);
+ #else
+ 		FileUtil::getCurrentDirectory(p);
+@@ -402,6 +410,9 @@ namespace TFE_Paths
+ 	// TFE directory.
+ 	bool isPortableInstall()
+ 	{
++#ifdef TFE_IOS
++		return false; // JKiOS: settings live in Documents/df/tfe
++#endif
+ 		return FileUtil::exists("settings.ini");
+ 	}
+ 
 diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/openGL_Caps.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/openGL_Caps.cpp
 index 1fbcc55..fa1e324 100644
 --- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/openGL_Caps.cpp
@@ -204,10 +235,10 @@ index b1095aa..1cc5a4d 100644
  
 diff --git a/TheForceEngine/jkios_engine.cpp b/TheForceEngine/jkios_engine.cpp
 new file mode 100644
-index 0000000..4a86ed1
+index 0000000..e48c5ce
 --- /dev/null
 +++ b/TheForceEngine/jkios_engine.cpp
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,55 @@
 +// JKiOS: The Force Engine (Dark Forces) as a dylib in the JKiOS app.
 +// JKiOS's game picker (OpenJKDF2's src/Platform/iOS/iosApp.m) loads it and
 +// calls jkios_engine_run, which runs TFE's main (main.cpp, renamed SDL_main
@@ -222,20 +253,44 @@ index 0000000..4a86ed1
 +#include <SDL.h>
 +#include <stdlib.h>
 +#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
 +
 +extern "C" int SDL_main(int argc, char* argv[]); // main.cpp's main
 +
 +extern "C" __attribute__((visibility("default"))) int jkios_engine_run(int argc, char* argv[])
 +{
 +	const char* home = getenv("HOME");
-+	static char dataDir[1024], tfeDir[1024];
++	static char dataDir[1024], tfeDir[1024], programDir[1024], logPath[1100];
 +	snprintf(dataDir, sizeof(dataDir), "%s/Documents/df/", home ? home : ".");
 +	snprintf(tfeDir, sizeof(tfeDir), "%s/Documents/df/tfe", home ? home : ".");
 +	setenv("JKIOS_DF_DATA", dataDir, 1);
 +	setenv("TFE_DATA_HOME", tfeDir, 1);
 +
++	// TFE's support files (UI_Text, Shaders, Fonts...) are in the app bundle:
++	// the folder of argv[0], which the launcher sets to the app's executable.
++	snprintf(programDir, sizeof(programDir), "%s", (argc > 0 && argv[0]) ? argv[0] : ".");
++	char* slash = strrchr(programDir, '/');
++	if (slash) *slash = 0;
++	setenv("JKIOS_TFE_PROGRAM", programDir, 1);
++
++	// A startup failure makes TFE return quietly: keep its console output
++	// (and this boot record) in Documents/df/tfe/jkios_tfe_boot.txt.
++	mkdir(dataDir, 0755);
++	mkdir(tfeDir, 0755);
++	snprintf(logPath, sizeof(logPath), "%s/jkios_tfe_boot.txt", tfeDir);
++	if (freopen(logPath, "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
++	dup2(fileno(stdout), fileno(stderr));
++	printf("JKiOS: starting The Force Engine\n  data: %s\n  settings/logs: %s\n  program: %s\n",
++		dataDir, tfeDir, programDir);
++	fflush(stdout);
++
 +	SDL_SetMainReady();
-+	return SDL_main(argc, argv);
++	int code = SDL_main(argc, argv);
++	printf("JKiOS: The Force Engine returned %d\n", code);
++	fflush(stdout);
++	return code;
 +}
 +
 +#endif // TFE_IOS
