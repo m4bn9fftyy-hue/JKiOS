@@ -89,7 +89,7 @@ index 1fbcc55..fa1e324 100644
  		if (isMacOS && gl_maj >= 4) {
  			m_supportFlags = CAP_PBO | CAP_VBO | CAP_FBO | CAP_UBO | CAP_NON_POW_2 | CAP_TEXTURE_ARRAY;
 diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
-index 0f7689f..53ba302 100644
+index 0f7689f..88aa72a 100644
 --- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
 +++ b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderBackend.cpp
 @@ -16,6 +16,12 @@
@@ -209,6 +209,41 @@ index 0f7689f..53ba302 100644
  		OpenGL_Caps::queryCapabilities();
  		printGLInfo();
  		int tier = OpenGL_Caps::getDeviceTier();
+@@ -307,6 +386,13 @@ namespace TFE_RenderBackend
+ 		m_windowState = state;
+ 		if (!m_window)
+ 			return false;
++#ifdef TFE_IOS
++		// iOS: the screen is sized in points, the drawable in pixels (2-3x).
++		// TFE draws in pixels, or the picture fills only a corner.
++		{ int dw = 0, dh = 0; SDL_GL_GetDrawableSize((SDL_Window*)m_window, &dw, &dh); m_windowState.width = (u32)dw; m_windowState.height = (u32)dh; }
++		glViewport(0, 0, m_windowState.width, m_windowState.height);
++		TFE_System::logWrite(LOG_MSG, "RenderBackend", "iOS GL: drawable %dx%d", m_windowState.width, m_windowState.height);
++#endif
+ 
+ 		if (!TFE_PostProcess::init())
+ 		{
+@@ -482,6 +568,10 @@ namespace TFE_RenderBackend
+ 	void resize(s32 width, s32 height)
+ 	{
+ 		TFE_Settings_Window* windowSettings = TFE_Settings::getWindowSettings();
++#ifdef TFE_IOS
++		// Resize events come in points: use the drawable's pixels.
++		SDL_GL_GetDrawableSize((SDL_Window*)m_window, &width, &height);
++#endif
+ 
+ 		m_windowState.width = width;
+ 		m_windowState.height = height;
+@@ -630,6 +720,9 @@ namespace TFE_RenderBackend
+ 			m_windowState.width  = m_windowState.baseWindowWidth;
+ 			m_windowState.height = m_windowState.baseWindowHeight;
+ 		}
++#ifdef TFE_IOS
++		{ int dw = 0, dh = 0; SDL_GL_GetDrawableSize((SDL_Window*)m_window, &dw, &dh); m_windowState.width = (u32)dw; m_windowState.height = (u32)dh; }
++#endif
+ 
+ 		glViewport(0, 0, m_windowState.width, m_windowState.height);
+ 		setupPostEffectChain(!s_useRenderTarget, s_bloomEnable);
 diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderTarget.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderTarget.cpp
 index 8865b8a..c7ac0d6 100644
 --- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/renderTarget.cpp
