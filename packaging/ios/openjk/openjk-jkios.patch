@@ -75,6 +75,22 @@ index 7350e90..5363349 100755
 +
  # IOS_PACKAGE=ipa packages an unsigned .ipa instead (ios/package-ipa.sh, for CI)
  "$OJK/ios/package-${IOS_PACKAGE:-$SLICE}.sh" "$GAME"
+diff --git a/ios/cmake/ios-device.cmake b/ios/cmake/ios-device.cmake
+index ebb5e72..4f0284d 100644
+--- a/ios/cmake/ios-device.cmake
++++ b/ios/cmake/ios-device.cmake
+@@ -6,3 +6,11 @@ set(CMAKE_OSX_ARCHITECTURES arm64)
+ set(CMAKE_OSX_DEPLOYMENT_TARGET 15.0)
+ set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO)
+ set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
++# JKiOS: arm64 in CMake's own checks too (try_compile). On an Intel Mac they
++# otherwise build for the host's x86_64 and every check fails.
++set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CMAKE_OSX_ARCHITECTURES CMAKE_OSX_DEPLOYMENT_TARGET CMAKE_OSX_SYSROOT)
++set(CMAKE_C_FLAGS_INIT "-arch arm64")
++set(CMAKE_CXX_FLAGS_INIT "-arch arm64")
++set(CMAKE_OBJC_FLAGS_INIT "-arch arm64")
++set(CMAKE_OBJCXX_FLAGS_INIT "-arch arm64")
++set(CMAKE_ASM_FLAGS_INIT "-arch arm64")
 diff --git a/shared/ios/jkios_engine.cpp b/shared/ios/jkios_engine.cpp
 new file mode 100644
 index 0000000..5d569d6
