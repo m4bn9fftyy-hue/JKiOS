@@ -37,6 +37,20 @@ index 335e29b..ff94d82 100644
  		set(THREADS_PREFER_PTHREAD_FLAG ON)
  		find_package(Threads REQUIRED)
  		find_package(PkgConfig REQUIRED)
+diff --git a/TheForceEngine/TFE_DarkForces/GameUI/editBox.cpp b/TheForceEngine/TFE_DarkForces/GameUI/editBox.cpp
+index 208d029..3dad88a 100644
+--- a/TheForceEngine/TFE_DarkForces/GameUI/editBox.cpp
++++ b/TheForceEngine/TFE_DarkForces/GameUI/editBox.cpp
+@@ -45,6 +45,9 @@ namespace TFE_DarkForces
+ 
+ 	void updateEditBox(EditBox* editBox)
+ 	{
++#ifdef TFE_IOS
++		TFE_Input::ios_markTextInputFrame();	// JKiOS: show the on-screen keyboard
++#endif
+ 		const char* input = TFE_Input::getBufferedText();
+ 		const s32 len = (s32)strlen(input);
+ 		for (s32 c = 0; c < len; c++)
 diff --git a/TheForceEngine/TFE_DarkForces/GameUI/escapeMenu.cpp b/TheForceEngine/TFE_DarkForces/GameUI/escapeMenu.cpp
 index 52e3ec4..cd1f849 100644
 --- a/TheForceEngine/TFE_DarkForces/GameUI/escapeMenu.cpp
@@ -125,7 +139,7 @@ index d39c337..45c43d2 100644
  	}
  
 diff --git a/TheForceEngine/TFE_Input/input.cpp b/TheForceEngine/TFE_Input/input.cpp
-index 6104eba..5e56f53 100644
+index 6104eba..3e26800 100644
 --- a/TheForceEngine/TFE_Input/input.cpp
 +++ b/TheForceEngine/TFE_Input/input.cpp
 @@ -1,4 +1,8 @@
@@ -137,7 +151,7 @@ index 6104eba..5e56f53 100644
  #include <TFE_FileSystem/filestream.h>
  #include <TFE_System/system.h>
  #include <TFE_System/parser.h>
-@@ -528,4 +532,48 @@ namespace TFE_Input
+@@ -528,4 +532,51 @@ namespace TFE_Input
  	{
  		return c_keyModNames[mod];
  	}
@@ -147,6 +161,9 @@ index 6104eba..5e56f53 100644
 +	static f64 s_iosCutsceneTime = -100.0;
 +	void ios_markMenuFrame() { s_iosMenuTime = TFE_System::getTime(); }
 +	void ios_markCutsceneFrame() { s_iosCutsceneTime = TFE_System::getTime(); }
++	static f64 s_iosTextTime = -100.0;
++	void ios_markTextInputFrame() { s_iosTextTime = TFE_System::getTime(); }
++	bool ios_textInputWanted() { return TFE_System::getTime() - s_iosTextTime < 0.25; }
 +	bool ios_menuActive() { return TFE_System::getTime() - s_iosMenuTime < 0.25; }
 +	bool ios_cutsceneActive() { return TFE_System::getTime() - s_iosCutsceneTime < 0.25; }
 +
@@ -187,10 +204,10 @@ index 6104eba..5e56f53 100644
 +#endif
  }
 diff --git a/TheForceEngine/TFE_Input/input.h b/TheForceEngine/TFE_Input/input.h
-index 6f0b804..ea5d6f1 100644
+index 6f0b804..81b2492 100644
 --- a/TheForceEngine/TFE_Input/input.h
 +++ b/TheForceEngine/TFE_Input/input.h
-@@ -57,6 +57,17 @@ namespace TFE_Input
+@@ -57,6 +57,19 @@ namespace TFE_Input
  	bool mouseDown(MouseButton button);
  	bool mousePressed(MouseButton button);
  	bool relativeModeEnabled();
@@ -199,6 +216,8 @@ index 6f0b804..ea5d6f1 100644
 +	// so a controller or touch can act as a mouse there and not in play.
 +	void ios_markMenuFrame();
 +	void ios_markCutsceneFrame();
++	void ios_markTextInputFrame();	// an edit box (agent name) is taking text
++	bool ios_textInputWanted();
 +	bool ios_menuActive();
 +	bool ios_cutsceneActive();
 +	// Left stick moves the menu pointer (in getMousePos units); a touch
@@ -688,7 +707,7 @@ index 0000000..e48c5ce
 +
 +#endif // TFE_IOS
 diff --git a/TheForceEngine/main.cpp b/TheForceEngine/main.cpp
-index e3441ff..1d6d117 100644
+index e3441ff..a121362 100644
 --- a/TheForceEngine/main.cpp
 +++ b/TheForceEngine/main.cpp
 @@ -79,6 +79,9 @@ static u32  s_monitorHeight = 720;
@@ -787,3 +806,37 @@ index e3441ff..1d6d117 100644
  	const int code = SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO);
  	if (code != 0) { return false; }
  
+@@ -690,6 +739,33 @@ int main(int argc, char* argv[])
+ 		// System events
+ 		SDL_Event event;
+ 		while (SDL_PollEvent(&event)) { handleEvent(event); }
++#ifdef TFE_IOS
++		// JKiOS: the on-screen keyboard is up only while one of the game's
++		// edit boxes (the agent name) is open.
++		{
++			static bool s_iosTextOn = false;
++			const bool want = TFE_Input::ios_textInputWanted();
++			if (want != s_iosTextOn)
++			{
++				s_iosTextOn = want;
++				if (want)
++				{
++					SDL_Window* win = SDL_GL_GetCurrentWindow();
++					s32 ww = 0, wh = 0;
++					if (win) { SDL_GetWindowSize(win, &ww, &wh); }
++					// Keep the middle of the screen (where the name box is) above the keyboard.
++					SDL_Rect rect = { 0, wh * 2 / 5, ww, wh / 8 };
++					SDL_SetTextInputRect(&rect);
++					SDL_StartTextInput();
++				}
++				else
++				{
++					SDL_StopTextInput();
++				}
++				TFE_System::logWrite(LOG_MSG, "Input", "iOS: on-screen keyboard %s", want ? "shown" : "hidden");
++			}
++		}
++#endif
+ 
+ 		// Inputs Main Entry - skip frame any further processing during replay pause
+ 		if (!inputMapping_handleInputs())
