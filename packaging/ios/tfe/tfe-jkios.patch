@@ -68,6 +68,69 @@ index d39c337..45c43d2 100644
  		return FileUtil::exists("settings.ini");
  	}
  
+diff --git a/TheForceEngine/TFE_Input/inputMapping.cpp b/TheForceEngine/TFE_Input/inputMapping.cpp
+index d1a47c6..77b907c 100644
+--- a/TheForceEngine/TFE_Input/inputMapping.cpp
++++ b/TheForceEngine/TFE_Input/inputMapping.cpp
+@@ -1,3 +1,5 @@
++#include <algorithm>
++#include <cmath>
+ #include <cstring>
+ 
+ #include "inputMapping.h"
+@@ -634,6 +636,52 @@ namespace TFE_Input
+ 		s32 mouseAbsX, mouseAbsY;
+ 		SDL_GetRelativeMouseState(&mouseX, &mouseY);
+ 		SDL_GetMouseState(&mouseAbsX, &mouseAbsY);
++#ifdef TFE_IOS
++		// JKiOS: touches arrive in points, but the game's menus are laid out
++		// in drawable pixels: scale them. In menus (no relative mouse), the
++		// left stick moves the pointer and Cross/A clicks.
++		{
++			static f32 s_iosCurX = -1.0f, s_iosCurY = -1.0f;
++			static s32 s_iosLastX = -100000, s_iosLastY = -100000;
++			static bool s_iosPadClick = false;
++			s32 ww = 1, wh = 1, dw = 1, dh = 1;
++			SDL_Window* iosWin = SDL_GL_GetCurrentWindow();
++			if (iosWin)
++			{
++				SDL_GetWindowSize(iosWin, &ww, &wh);
++				SDL_GL_GetDrawableSize(iosWin, &dw, &dh);
++			}
++			const f32 scale = (ww > 0 && dw > 0) ? f32(dw) / f32(ww) : 1.0f;
++			if (mouseAbsX != s_iosLastX || mouseAbsY != s_iosLastY || s_iosCurX < 0.0f)
++			{
++				s_iosLastX = mouseAbsX; s_iosLastY = mouseAbsY;
++				s_iosCurX = f32(mouseAbsX) * scale; s_iosCurY = f32(mouseAbsY) * scale;
++			}
++			if (!TFE_Input::relativeModeEnabled())
++			{
++				const f32 lx = TFE_Input::getAxis(AXIS_LEFT_X);
++				const f32 ly = TFE_Input::getAxis(AXIS_LEFT_Y);	// up is positive
++				const f32 dead = 0.2f;
++				const f32 speed = f32(dh) / 70.0f;	// full tilt: about a screen height a second
++				if (fabsf(lx) > dead) { s_iosCurX += lx * fabsf(lx) * speed; }
++				if (fabsf(ly) > dead) { s_iosCurY -= ly * fabsf(ly) * speed; }
++				s_iosCurX = std::max(0.0f, std::min(s_iosCurX, f32(dw - 1)));
++				s_iosCurY = std::max(0.0f, std::min(s_iosCurY, f32(dh - 1)));
++
++				const bool aDown = TFE_Input::buttonDown(CONTROLLER_BUTTON_A);
++				if (aDown && !s_iosPadClick) { TFE_Input::setMouseButtonDown(MBUTTON_LEFT); }
++				else if (!aDown && s_iosPadClick) { TFE_Input::setMouseButtonUp(MBUTTON_LEFT); }
++				s_iosPadClick = aDown;
++			}
++			else if (s_iosPadClick)
++			{
++				TFE_Input::setMouseButtonUp(MBUTTON_LEFT);
++				s_iosPadClick = false;
++			}
++			mouseAbsX = s32(s_iosCurX);
++			mouseAbsY = s32(s_iosCurY);
++		}
++#endif
+ 
+ 		// Handle Playback
+ 		if (isDemoPlayback())
 diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/openGL_Caps.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/openGL_Caps.cpp
 index 1fbcc55..fa1e324 100644
 --- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/openGL_Caps.cpp
@@ -519,14 +582,28 @@ index 0000000..e48c5ce
 +
 +#endif // TFE_IOS
 diff --git a/TheForceEngine/main.cpp b/TheForceEngine/main.cpp
-index e3441ff..6b931a9 100644
+index e3441ff..9dab6da 100644
 --- a/TheForceEngine/main.cpp
 +++ b/TheForceEngine/main.cpp
-@@ -191,6 +191,14 @@ void handleEvent(SDL_Event& Event)
+@@ -109,6 +109,9 @@ void handleEvent(SDL_Event& Event)
+ 			if (SDL_IsGameController(cIdx))
+ 			{
+ 				SDL_GameController* controller = SDL_GameControllerOpen(cIdx);
++#ifdef TFE_IOS
++				TFE_System::logWrite(LOG_MSG, "Input", "iOS: controller %d added: %s", cIdx, controller ? SDL_GameControllerName(controller) : "(open failed)");
++#endif
+ 				SDL_Joystick* j = SDL_GameControllerGetJoystick(controller);
+ 				SDL_JoystickID joyId = SDL_JoystickInstanceID(j);
+ 
+@@ -191,6 +194,18 @@ void handleEvent(SDL_Event& Event)
  		} break;
  		case SDL_CONTROLLERBUTTONDOWN:
  		{
 +#ifdef TFE_IOS
++			{
++				static s32 s_iosButtonLogs = 0;
++				if (s_iosButtonLogs < 5) { s_iosButtonLogs++; TFE_System::logWrite(LOG_MSG, "Input", "iOS: controller button %d", Event.cbutton.button); }
++			}
 +			// JKiOS: no keyboard on a phone. Options/Start = Esc (the game
 +			// menu, skips cutscenes), Share/Back = Enter (menus, briefings).
 +			if (Event.cbutton.button == SDL_CONTROLLER_BUTTON_START)
@@ -537,7 +614,7 @@ index e3441ff..6b931a9 100644
  			if (Event.cbutton.button < CONTROLLER_BUTTON_COUNT)
  			{
  				TFE_Input::setButtonDown(Button(Event.cbutton.button));
-@@ -198,11 +206,27 @@ void handleEvent(SDL_Event& Event)
+@@ -198,11 +213,27 @@ void handleEvent(SDL_Event& Event)
  		} break;
  		case SDL_CONTROLLERBUTTONUP:
  		{
@@ -565,3 +642,15 @@ index e3441ff..6b931a9 100644
  		default:
  		{
  		} break;
+@@ -211,6 +242,11 @@ void handleEvent(SDL_Event& Event)
+ 
+ bool sdlInit()
+ {
++#ifdef TFE_IOS
++	// JKiOS: keep controller events coming even when SDL thinks the window
++	// lacks focus (it is shown over the launcher).
++	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
++#endif
+ 	const int code = SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO);
+ 	if (code != 0) { return false; }
+ 
