@@ -199,23 +199,28 @@ index 0f7689f..7c0a54a 100644
  		printGLInfo();
  		int tier = OpenGL_Caps::getDeviceTier();
 diff --git a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp
-index bbe7ed8..c72ea11 100644
+index bbe7ed8..4d9075d 100644
 --- a/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp
 +++ b/TheForceEngine/TFE_RenderBackend/Win32OpenGL/shader.cpp
-@@ -37,7 +37,13 @@ bool Shader::create(const char* vertexShaderGLSL, const char* fragmentShaderGLSL
+@@ -37,12 +37,18 @@ bool Shader::create(const char* vertexShaderGLSL, const char* fragmentShaderGLSL
  	m_shaderVersion = version;
  
  	const GLchar* version_string;
 +#ifdef TFE_IOS
-+	// JKiOS: GLSL ES 3.00 on the iPhone
++	// JKiOS: GLSL ES 3.00 on the iPhone, for every shader. (This used to be
++	// an "if (false)" whose else branch put the desktop 130/330 back.)
 +	version_string = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler2DArray;\nprecision highp usampler2D;\nprecision highp isampler2D;\n";
-+	if (false) {
 +#else
  	if (strcmp(SDL_GetPlatform(), "Mac OS X") == 0) {
-+#endif
  		// Force GLSL version 410 for macOS
  		version_string = "#version 410\n";
  	} else {
+ 		version_string = ShaderGL::c_glslVersionString[m_shaderVersion];
+ 	}
++#endif
+ 
+ 	const GLchar *vertex_shader_with_version[3] = { version_string, defineString ? defineString : "", vertexShaderGLSL };
+ 	u32 vertHandle = glCreateShader(GL_VERTEX_SHADER);
 diff --git a/TheForceEngine/TFE_Settings/settings.cpp b/TheForceEngine/TFE_Settings/settings.cpp
 index a0b5a27..c8d7eba 100644
 --- a/TheForceEngine/TFE_Settings/settings.cpp
